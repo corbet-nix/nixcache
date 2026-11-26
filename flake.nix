@@ -29,7 +29,10 @@
     in
     {
       packages = forAllSystems (pkgs: rec {
-        ccch = pkgs.callPackage ./packages/ccch.nix { src = ccch-src; };
+        ccch = pkgs.callPackage ./packages/ccch.nix {
+          src = ccch-src;
+          rev = ccch-src.shortRev or "dirty";
+        };
         # An OCI image of the edge (for Kubernetes); `name`/`tag` can be overridden with
         # `.override { name = "registry.example/ccch"; }`.
         ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };

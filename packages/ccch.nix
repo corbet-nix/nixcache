@@ -5,6 +5,7 @@
   lib,
   rustPlatform,
   src,
+  rev ? "unknown",
 }:
 let
   manifest = lib.importTOML "${src}/Cargo.toml";
@@ -15,6 +16,9 @@ rustPlatform.buildRustPackage {
   inherit src;
 
   cargoLock.lockFile = "${src}/Cargo.lock";
+
+  # The source commit, for image tags (`<version>-<rev>`).
+  passthru = { inherit rev; };
 
   meta = {
     description = manifest.package.description;

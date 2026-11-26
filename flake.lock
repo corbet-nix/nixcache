@@ -3,11 +3,11 @@
     "ccch-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1795658100,
-        "narHash": "sha256-vf2yCw/CMwXw26NGp8gIxr1FkfeOtRv/2GgcUV4kDYQ=",
+        "lastModified": 1795660016,
+        "narHash": "sha256-Z2qispmvbklgeDZM3cddjI3arPu9EXywqijDp/AKoEc=",
         "ref": "refs/heads/main",
-        "rev": "52dbb0e6974695c354de5288e1719c213b221a7a",
-        "revCount": 2,
+        "rev": "0e27d146a57cb318bfdc8afeb4c07936ab7232ae",
+        "revCount": 5,
         "type": "git",
         "url": "https://git.corbet.ch/corbet-infra/ccch.git"
       },
