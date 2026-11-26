@@ -1,0 +1,44 @@
+{
+  "nodes": {
+    "ccch-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795658100,
+        "narHash": "sha256-vf2yCw/CMwXw26NGp8gIxr1FkfeOtRv/2GgcUV4kDYQ=",
+        "ref": "refs/heads/main",
+        "rev": "52dbb0e6974695c354de5288e1719c213b221a7a",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://git.corbet.ch/corbet-infra/ccch.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.corbet.ch/corbet-infra/ccch.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "ccch-src": "ccch-src",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
