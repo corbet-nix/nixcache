@@ -5,13 +5,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    # The compiler: the newest stable Rust, rolling. rust-overlay publishes each stable release on its
-    # day; every lock refresh (`nix flake update`) takes the newest one. nixpkgs' rustc lags by weeks.
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # The edge's source, locked here and only here: the package below builds exactly this revision
     # from its committed Cargo.lock. Not a flake (the crate has none); it moves with
     # `nix flake update ccch-src`.
@@ -25,7 +18,6 @@
     {
       self,
       nixpkgs,
-      rust-overlay,
       ccch-src,
     }:
     let
@@ -33,29 +25,11 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAllSystems =
-        f:
-        nixpkgs.lib.genAttrs systems (
-          system:
-          f (
-            import nixpkgs {
-              inherit system;
-              overlays = [ rust-overlay.overlays.default ];
-            }
-          )
-        );
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
       packages = forAllSystems (pkgs: rec {
         ccch = pkgs.callPackage ./packages/ccch.nix {
-          rustPlatform =
-            let
-              toolchain = pkgs.rust-bin.stable.latest.minimal;
-            in
-            pkgs.makeRustPlatform {
-              cargo = toolchain;
-              rustc = toolchain;
-            };
           src = ccch-src;
           rev = ccch-src.shortRev or "dirty";
         };

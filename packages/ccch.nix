@@ -17,12 +17,8 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = "${src}/Cargo.lock";
 
-  # The source commit and the compiler, for image tags (`<version>-<rev>-rust<rustc version>`): a new
-  # compiler makes a new binary, so it makes a new tag.
-  passthru = {
-    inherit rev;
-    rustc = rustPlatform.rust.rustc.version;
-  };
+  # The source commit, for image tags (`<version>-<rev>`).
+  passthru = { inherit rev; };
 
   meta = {
     description = manifest.package.description;
