@@ -1,114 +1,209 @@
 # nixcache — deploy ccch, the cache edge
 
-[ccch](https://git.corbet.ch/corbet-infra/ccch) puts every build cache — compiler caches (kache,
-sccache), Nix binary caches, published bundles — into **one S3 bucket** and runs an **edge** at each
-site: an S3 endpoint that keeps the hot part on local disk, acknowledges writes once they are on that
-disk and uploads them in the background. One eviction **play** keeps every level inside its space:
-caches grow into whatever fits and give space back, coldest first, when anything else needs it.
-
-This repository is the deployment: a Nix package, NixOS modules and an OCI image.
+This repository packages and deploys [ccch](https://git.corbet.ch/corbet-infra/ccch), a cache edge
+that keeps hot objects on local disk in front of an S3 store. It builds the `ccch` binary from a
+pinned source revision, provides NixOS modules for running an edge and the store sweeper, and
+builds an OCI image of the edge.
 
 ```
-             build hosts, CI, workstations                       outside clients
-                    | S3 (loopback / LAN)                          | S3 over HTTPS
-                    v                                              v
-              [ edge: site A ]                              [ edge: site B ]
-               hot copies, spool                             hot copies, spool
-                    \                                             /
-                     \______________ one S3 bucket _____________/
-                                   (the store)  <- sweeper (one)
+             clients (S3)                                   clients (S3)
+                  |                                              |
+                  v                                              v
+           [ edge: site A ]                               [ edge: site B ]
+            hot copies, spool                              hot copies, spool
+                  \                                              /
+                   \_____________ one S3 bucket ________________/
+                                  (the store)  <- sweeper (one)
 ```
 
 ## Outputs
 
 | Output | What |
 |---|---|
-| `packages.<system>.ccch` | The `ccch` binary (built from the locked `ccch-src` input). |
-| `packages.<system>.ccch-image` | An OCI image (`ccch serve --config /etc/ccch/edge.toml`, runs as nobody). |
-| `nixosModules.edge` | `services.ccch.edges.<name>`: an edge as the unit `ccch-<name>`. |
-| `nixosModules.sweep` | `services.ccch.sweep`: the store sweeper on a timer. Exactly one per store. |
-| `nixosModules.default` | Both. |
+| `packages.<system>.ccch` | The `ccch` binary, built from the `ccch-src` input with `rustPlatform.buildRustPackage` over the source tree's `Cargo.lock`. |
+| `packages.<system>.ccch-image` | An OCI image of the edge: entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>-<rev>`. `name` and `tag` can be overridden. |
+| `packages.<system>.default` | `ccch`. |
+| `nixosModules.edge` | `services.ccch.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
+| `nixosModules.sweep` | `services.ccch.sweep`: the store sweeper, a oneshot service on a timer. |
+| `nixosModules.default` | Both of the above. |
+| `checks.<system>.ccch` | The `ccch` package. |
+| `checks.<system>.module-eval` | Evaluation of the example configuration with the default module. |
+| `formatter.<system>` | `nixfmt-rfc-style`. |
 
-## An edge on NixOS
+Systems are `x86_64-linux` and `aarch64-linux`.
+
+## Usage
+
+The flake has no `homeManagerModules`, `systemManagerModules` or `lib` outputs.
 
 ```nix
 {
   inputs.nixcache.url = "git+https://git.corbet.ch/corbet-nix/nixcache.git";
 
-  # in a NixOS configuration:
-  imports = [ inputs.nixcache.nixosModules.default ];
+  outputs = { self, nixpkgs, nixcache }: {
+    nixosConfigurations.host-a = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        nixcache.nixosModules.default
+
+        {
+          services.ccch.edges.site = {
+            settings = {
+              listen = [ "127.0.0.1:7090" ];
+              store_dir = "/var/lib/ccch/store";
+              spool_dir = "/var/lib/ccch/spool";
+              backend = {
+                endpoint = "https://s3.example.org";
+                region = "eu-example-1";
+                bucket = "cache";
+                credentials_file = "/run/credentials/ccch-site.service/store";
+              };
+              barrier = {
+                relative = 0.05;
+                absolute_gib = 100;
+              };
+              bucket = [
+                {
+                  name = "kache-trusted";
+                  prefix = "kache/trusted/";
+                  class = "build-trusted";
+                  anonymous_read = true;
+                }
+              ];
+              credential = [
+                {
+                  file = "/run/credentials/ccch-site.service/writer";
+                  write = [ "kache-trusted" ];
+                }
+              ];
+            };
+            credentials = {
+              store = "/run/secrets/store.ini";
+              writer = "/run/secrets/writer.ini";
+            };
+          };
+
+          services.ccch.sweep = {
+            enable = true;
+            credentials.store = "/run/secrets/store-delete.ini";
+            settings = {
+              store_dir = "/var/empty";
+              spool_dir = "/var/empty";
+              backend = {
+                endpoint = "https://s3.example.org";
+                region = "eu-example-1";
+                bucket = "cache";
+                credentials_file = "/run/credentials/ccch-sweep.service/store";
+              };
+              barrier = {
+                relative = 0.05;
+                absolute_gib = 100;
+              };
+              bucket = [];
+              sweep = {
+                allowance_tib = 3;
+                cap_tib = 1.5;
+                floor_tib = 1;
+                barrier = {
+                  relative = 0.05;
+                  absolute_gib = 100;
+                };
+                edges = [ "site" ];
+              };
+            };
+          };
+        }
+      ];
+    };
+  };
 }
 ```
 
-See [examples/nixos.nix](examples/nixos.nix) for a complete edge and sweeper. The essentials:
+A complete edge and sweeper are in [examples/nixos.nix](examples/nixos.nix), which is also what the
+`module-eval` check evaluates.
 
-| Setting | Meaning |
-|---|---|
-| `store_dir`, `spool_dir` | Hot copies, and pending uploads / read reports. Same file system as whatever the play shares space with. |
-| `barrier` | Free space kept: the LOWER of `relative` and `absolute_gib`. A big volume can run nearly full; a small one keeps a share. |
-| `[[bucket]]` | A bucket name the clients sign (`kache-trusted`), its key prefix in the store, its class, anonymous read. |
-| `[[credential]]` | A client key pair (AWS shared-credentials file) and the buckets it may read/write. |
-| `[[foreign_cache]]` | Another program's cache on the same file system that takes part in the play (e.g. JuiceFS's read cache). Its `rawstaging` directory is never touched. |
-| `uploads` | `parallel`, `head_before_put` (ask the store first; saves a slow line). |
+## Options: `services.ccch.edges.<name>`
 
-Secrets never enter the Nix store: list them in `credentials` and point the settings at
-`config.services.ccch.edges.<name>.credentialPath "<id>"`.
+An edge runs as `ccch-<name>.service`. The unit runs
+`ccch check-config --config <configFile>` as `ExecStartPre` and `ccch serve --config <configFile>`
+as `ExecStart`, restarts always after 5 seconds, and runs as the configured user and group. For
+every edge the module creates that user and group, creates `store_dir` and `spool_dir` through
+tmpfiles (mode `0750`), and applies systemd hardening (`NoNewPrivileges`, `PrivateTmp`,
+`ProtectHome`, `ProtectSystem = "strict"`). `ReadWritePaths` covers `store_dir`, `spool_dir` and
+the directory of `metrics_file` when that setting is present, plus the `path` of every
+`foreign_cache` entry in `settings`.
 
-Traffic priority of the uploads is a host decision: put it into the edge's `serviceConfig` (for
-example a cgroup-based DSCP mark on the unit's store traffic).
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `services.ccch.edges` | attribute set of submodules | `{ }` | Edges on this host, by name. |
+| `services.ccch.edges.<name>.package` | package | `nixcache.packages.${system}.ccch` | The ccch package the unit runs. |
+| `services.ccch.edges.<name>.settings` | TOML value (attribute set) | `{ }` | The ccch configuration as Nix values; `edge_id` is set to the attribute name. The ccch format requires `store_dir`, `spool_dir`, `backend`, `barrier`, `bucket` and `listen`. |
+| `services.ccch.edges.<name>.credentials` | attribute set of paths | `{ }` | Secret files handed to the unit with `LoadCredential`, as `id = host path`. |
+| `services.ccch.edges.<name>.credentialPath` | function from string to string | `id: "/run/credentials/ccch-${name}.service/${id}"` | Read-only. Builds the in-unit path of a credential. |
+| `services.ccch.edges.<name>.user` | string | `"ccch"` | User the unit runs as. |
+| `services.ccch.edges.<name>.group` | string | `"ccch"` | Group the unit runs as. |
+| `services.ccch.edges.<name>.serviceConfig` | attribute set | `{ }` | Extra systemd `[Service]` settings for this edge, merged over the module's own. |
+| `services.ccch.edges.<name>.configFile` | path | Generated TOML file `ccch-<name>.toml` | Read-only. The rendered configuration. |
 
-## Classes and the play
+Secrets do not enter the Nix store: list them in `credentials` and refer to them from `settings`
+with `credentialPath "<id>"`.
 
-| Class | Ages | Use |
-|---|---|---|
-| `publication` | newest 2 per publication pinned, older ×8 | bundles one writer publishes |
-| `build-trusted` | ×1 | compile caches of trusted writers |
-| `nix` | ×1 on an edge; never deleted by the sweeper (Celler's own GC does) | Nix data behind Celler |
-| `build-ci` | ×2 | compile caches of everyone else |
-| `pull-through` | ×4 | copies of internet content |
+## Options: `services.ccch.sweep`
 
-Effective age = time since last use × factor; the highest goes first. Last use is the latest of the
-write and every hit any edge reports. Nothing used within the last day goes unless the store's
-account allowance is at risk; pending uploads go last.
+When enabled, the module defines `ccch-sweep.service` (oneshot, `DynamicUser`) running
+`ccch sweep --config <configFile>`, and `ccch-sweep.timer` with `Persistent = true` and
+`RandomizedDelaySec = 15m`. The same systemd hardening as the edge applies, and `ReadWritePaths`
+covers the directory of `metrics_file` when that setting is present.
 
-## The sweeper
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `services.ccch.sweep.enable` | boolean | `false` | Enable the store sweeper. |
+| `services.ccch.sweep.package` | package | `nixcache.packages.${system}.ccch` | The ccch package the unit runs. |
+| `services.ccch.sweep.settings` | TOML value (attribute set) | `{ }` | The ccch configuration, containing a `[sweep]` section. `store_dir` and `spool_dir` are required by the ccch format but unused by the sweeper. |
+| `services.ccch.sweep.credentials` | attribute set of paths | `{ }` | Secret files handed to the unit with `LoadCredential`, as `id = host path`; inside the unit at `/run/credentials/ccch-sweep.service/<id>`. |
+| `services.ccch.sweep.onCalendar` | string | `"daily"` | systemd `OnCalendar` expression for the timer. |
+| `services.ccch.sweep.dryRun` | boolean | `false` | Append `--dry-run` to the command. |
 
-```toml
-[sweep]
-allowance_tib = 3     # the account's stored-bytes allowance (all buckets)
-cap_tib = 1.5         # the store bucket may grow up to this
-floor_tib = 1         # ... and shrinks for other buckets down to this; the allowance wins, with an alert
-barrier = { relative = 0.05, absolute_gib = 100 }
-edges = ["site-a", "site-b"]   # no eviction by age while one of their read reports is late
-```
-
-The sweeper needs list, get, put and delete on the store; the edges need get and put. It writes
-`ccch_store_*` and `ccch_sweep_*` metrics when `metrics_file` is set.
+The value of `settings` is passed to ccch unchanged (with `edge_id = "sweep"`); the meaning of the
+individual keys is defined by ccch's own configuration format.
 
 ## Kubernetes
 
-Use `packages.x86_64-linux.ccch-image` (load it into the node's image store or push it to a registry),
-mount the configuration at `/etc/ccch/edge.toml`, key pairs as files, and `store_dir`/`spool_dir` on
-the node's fast disk (hostPath or a local volume). Run the sweeper as a CronJob with
-`concurrencyPolicy: Forbid` and the same image: `ccch sweep --config …`.
+`packages.<system>.ccch-image` holds no secret and runs as uid/gid `65534`. Mount the configuration
+at `/etc/ccch/edge.toml`, mount key pairs as files referenced from it, and put `store_dir` and
+`spool_dir` on the node's local disk (a hostPath or a local volume). The image entrypoint is `ccch`
+and its default command is `serve --config /etc/ccch/edge.toml`; a container that needs another
+subcommand overrides the command at run time, for example
+`["sweep", "--config", "/etc/ccch/sweep.toml"]`.
 
-## Starting hot
+## Flake inputs and related repositories
 
-```
-ccch seed-dir --config edge.toml --bucket kache-trusted --dir /old/bucket/as/files   # e.g. a versitygw posix bucket
-ccch seed-s3  --config edge.toml --bucket kache-trusted --endpoint https://old --src-bucket kache-trusted --credentials-file old.ini
-```
+| Input | Source | Role |
+|---|---|---|
+| `nixpkgs` | `github:NixOS/nixpkgs/nixos-unstable` | Package set used for the build and the modules. |
+| `ccch-src` | `git+https://git.corbet.ch/corbet-infra/ccch.git`, `flake = false` | The ccch source tree; the package builds exactly this revision, and `nix flake update ccch-src` moves it. |
 
-Seeding copies newest first into the edge and queues every object for the store; the uploader asks
-the store first, so an object another site already uploaded is not sent again.
+The ccch source is the only non-nixpkgs input; no other `nix*` repository lists `nixcache` as a
+flake input.
 
-## Clients
+## Checks and tests
 
-| Tool | Setting |
-|---|---|
-| kache | `[cache.remote] type = "s3"`, `endpoint = <edge>`, `bucket = "kache-trusted"` |
-| sccache | `SCCACHE_ENDPOINT=<edge>`, `SCCACHE_BUCKET=sccache-trusted`, `SCCACHE_S3_ENABLE_VIRTUAL_HOST_STYLE=false` |
-| Celler / Attic | S3 storage endpoint = the edge, bucket `nix` |
+`nix flake check` evaluates the `checks` outputs for both systems:
+
+- `checks.<system>.ccch` builds the `ccch` package.
+- `checks.<system>.module-eval` evaluates a NixOS system made of `nixosModules.default`, the
+  example configuration and a minimal tmpfs root, and writes the `ExecStart` of `ccch-site` and
+  `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
+  example evaluates and that the units and timer render.
+
+Continuous integration selects checks in `.ci/ccid.toml` and runs them through `.ci/run-cached.sh`
+with a cached result store:
+
+- The `verify` job (`native`, `eval`, `list`) runs on push to `main`, on pull requests and on
+  manual dispatch.
+- The `heavy` job (`all-systems`, the multi-architecture evaluation) runs on manual dispatch only.
+
+The Forgejo workflow files in `.forgejo/workflows/` are generated from that configuration.
 
 ## License
 
