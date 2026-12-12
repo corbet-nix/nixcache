@@ -38,10 +38,12 @@
         ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };
         default = ccch;
       }
-      # kache (the third-party compiler cache, with our patches) is released for x86_64 Linux only: packages/kache.nix
-      # fetches the released programs of corbet-infra/ccch by version and checksum and compiles nothing.
+      # kache (the third-party compiler cache, with our patches) and celler (the Nix cache server, unpatched) are released for
+      # x86_64 Linux only: packages/kache.nix and packages/celler.nix fetch the released programs of corbet-infra/ccch by
+      # version and checksum and compile nothing.
       // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         kache = pkgs.callPackage ./packages/kache.nix { };
+        celler = pkgs.callPackage ./packages/celler.nix { };
       });
 
       # `services.ccch.edges.<name>`: an edge (endpoint, uploader, play, read reports).
@@ -88,6 +90,7 @@
         }
         // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;
+          celler = self.packages.${pkgs.stdenv.hostPlatform.system}.celler;
         }
       );
 
