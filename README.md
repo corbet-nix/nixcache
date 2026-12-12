@@ -3,7 +3,7 @@
 This repository packages and deploys [ccch](https://git.corbet.ch/corbet-infra/ccch), a cache edge
 that keeps hot objects on local disk in front of an S3 store. It builds the `ccch` binary from a
 pinned source revision, provides NixOS modules for running an edge and the store sweeper, and
-builds an OCI image of the edge.
+builds an OCI image of the edge. It also provides kache, the compiler cache that talks to the edge, as a fetched release.
 
 ```
              clients (S3)                                   clients (S3)
@@ -22,15 +22,17 @@ builds an OCI image of the edge.
 |---|---|
 | `packages.<system>.ccch` | The `ccch` binary, built from the `ccch-src` input with `rustPlatform.buildRustPackage` over the source tree's `Cargo.lock`. |
 | `packages.<system>.ccch-image` | An OCI image of the edge: entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>-<rev>`. `name` and `tag` can be overridden. |
+| `packages.x86_64-linux.kache` | [kache](https://github.com/kunobi-ninja/kache), the third-party compiler cache, with our patches: the released static programs `kache` and `kache-engine` of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
 | `packages.<system>.default` | `ccch`. |
 | `nixosModules.edge` | `services.ccch.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `services.ccch.sweep`: the store sweeper, a oneshot service on a timer. |
 | `nixosModules.default` | Both of the above. |
 | `checks.<system>.ccch` | The `ccch` package. |
+| `checks.x86_64-linux.kache` | The `kache` package. |
 | `checks.<system>.module-eval` | Evaluation of the example configuration with the default module. |
 | `formatter.<system>` | `nixfmt-rfc-style`. |
 
-Systems are `x86_64-linux` and `aarch64-linux`.
+Systems are `x86_64-linux` and `aarch64-linux`; `kache` is released for `x86_64-linux` only.
 
 ## Usage
 

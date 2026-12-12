@@ -37,6 +37,11 @@
         # `.override { name = "registry.example/ccch"; }`.
         ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };
         default = ccch;
+      }
+      # kache (the third-party compiler cache, with our patches) is released for x86_64 Linux only: packages/kache.nix
+      # fetches the released programs of corbet-infra/ccch by version and checksum and compiles nothing.
+      // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+        kache = pkgs.callPackage ./packages/kache.nix { };
       });
 
       # `services.ccch.edges.<name>`: an edge (endpoint, uploader, play, read reports).
@@ -80,6 +85,9 @@
             echo ${svc."ccch-sweep".serviceConfig.ExecStart} >> $out
             echo ${eval.config.systemd.timers."ccch-sweep".timerConfig.OnCalendar} >> $out
           '';
+        }
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;
         }
       );
 
