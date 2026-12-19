@@ -3,11 +3,11 @@
     "ccch-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1795705546,
-        "narHash": "sha256-PxhWnQ+L/K0DHBuEcz2AiTlqLWJx6WMFEfdORXt+BDA=",
+        "lastModified": 1797069339,
+        "narHash": "sha256-aoi+cht33/b28R1MO8uM/pc6UXCgKdD3pA8XHsixV6U=",
         "ref": "refs/heads/main",
-        "rev": "89e06d12d65a2e01ada9347ed7e3ca1f89dd8eb5",
-        "revCount": 8,
+        "rev": "a8892b44c06ba455e3357fd2ea178b5d2bce2817",
+        "revCount": 16,
         "type": "git",
         "url": "https://git.corbet.ch/corbet-infra/ccch.git"
       },
@@ -18,11 +18,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1795234589,
-        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       },
       "original": {
