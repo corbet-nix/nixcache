@@ -24,6 +24,7 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `packages.<system>.ccch-image` | An OCI image of the edge: entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>-<rev>`. `name` and `tag` can be overridden. |
 | `packages.x86_64-linux.kache` | [kache](https://github.com/kunobi-ninja/kache), the third-party compiler cache, with our patches: the released static programs `kache` and `kache-engine` of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
 | `packages.x86_64-linux.celler` | [celler](https://github.com/celler-cache/celler), the Nix binary cache server, unpatched: the released static programs `cellerd` and `celler` of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
+| `packages.x86_64-linux.cellertools` | `cellertools`, the tools that bootstrap, fill and mirror a Celler cache (`bootstrap`, `push`, `mirrorpush`, `fleetsync`, `fleetmirror`): the released static program of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
 | `packages.<system>.default` | `ccch`. |
 | `nixosModules.edge` | `services.ccch.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `services.ccch.sweep`: the store sweeper, a oneshot service on a timer. |
@@ -31,10 +32,11 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `checks.<system>.ccch` | The `ccch` package. |
 | `checks.x86_64-linux.kache` | The `kache` package. |
 | `checks.x86_64-linux.celler` | The `celler` package. |
+| `checks.x86_64-linux.cellertools` | The `cellertools` package. |
 | `checks.<system>.module-eval` | Evaluation of the example configuration with the default module. |
 | `formatter.<system>` | `nixfmt-rfc-style`. |
 
-Systems are `x86_64-linux` and `aarch64-linux`; `kache` and `celler` are released for `x86_64-linux` only.
+Systems are `x86_64-linux` and `aarch64-linux`; `kache`, `celler` and `cellertools` are released for `x86_64-linux` only.
 
 ## Usage
 
