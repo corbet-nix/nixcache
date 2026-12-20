@@ -28,24 +28,30 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAllSystems (pkgs: rec {
-        ccch = pkgs.callPackage ./packages/ccch.nix {
-          src = ccch-src;
-          rev = ccch-src.shortRev or "dirty";
-        };
-        # An OCI image of the edge (for Kubernetes); `name`/`tag` can be overridden with
-        # `.override { name = "registry.example/ccch"; }`.
-        ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };
-        default = ccch;
-      }
-      # kache (the third-party compiler cache, with our patches) is released by corbet-infra/ccch; celler (the Nix cache server, unpatched) and
-      # cellertools (our cache tools) by corbet-forge/cido. All are released for x86_64 Linux only: packages/kache.nix, packages/celler.nix and
-      # packages/cellertools.nix fetch the released programs by version and checksum and compile nothing.
-      // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
-        kache = pkgs.callPackage ./packages/kache.nix { };
-        celler = pkgs.callPackage ./packages/celler.nix { };
-        cellertools = pkgs.callPackage ./packages/cellertools.nix { };
-      });
+      packages = forAllSystems (
+        pkgs:
+        rec {
+          ccch = pkgs.callPackage ./packages/ccch.nix {
+            src = ccch-src;
+            rev = ccch-src.shortRev or "dirty";
+          };
+          # An OCI image of the edge (for Kubernetes); `name`/`tag` can be overridden with
+          # `.override { name = "registry.example/ccch"; }`.
+          ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };
+          sccache-corbet = pkgs.callPackage ./packages/sccache-corbet.nix {
+            src = "${ccch-src}/contrib/sccache/sccache-corbet";
+          };
+          default = ccch;
+        }
+        # kache (the third-party compiler cache, with our patches) is released by corbet-infra/ccch; celler (the Nix cache server, unpatched) and
+        # cellertools (our cache tools) by corbet-forge/cido. All are released for x86_64 Linux only: packages/kache.nix, packages/celler.nix and
+        # packages/cellertools.nix fetch the released programs by version and checksum and compile nothing.
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          kache = pkgs.callPackage ./packages/kache.nix { };
+          celler = pkgs.callPackage ./packages/celler.nix { };
+          cellertools = pkgs.callPackage ./packages/cellertools.nix { };
+        }
+      );
 
       # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
       # `nixcache.sweep`: the store sweeper (one per store, a timer).
@@ -82,6 +88,33 @@
         in
         {
           ccch = self.packages.${pkgs.stdenv.hostPlatform.system}.ccch;
+          # Offline test of the packaged sccache-corbet wrapper against stub sccache and curl,
+          # a fake compiler, and a loopback listener. No network.
+          sccache-corbet =
+            pkgs.runCommand "sccache-corbet-test"
+              {
+                nativeBuildInputs = with pkgs; [
+                  bash
+                  coreutils
+                  diffutils
+                  findutils
+                  gnugrep
+                  gnused
+                  python3
+                ];
+              }
+              ''
+                export HOME=$TMPDIR
+                mkdir work
+                cp ${
+                  self.packages.${pkgs.stdenv.hostPlatform.system}.sccache-corbet
+                }/bin/sccache-corbet work/sccache-corbet
+                cp ${ccch-src}/contrib/sccache/sccache-corbet.test.sh work/sccache-corbet.test.sh
+                chmod -R u+w work
+                sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|" work/sccache-corbet.test.sh
+                bash work/sccache-corbet.test.sh
+                touch $out
+              '';
           # The example evaluates and renders a unit per edge plus the sweeper and its timer.
           module-eval = pkgs.runCommand "nixcache-module-eval" { } ''
             echo ${svc."ccch-site".serviceConfig.ExecStart} > $out
