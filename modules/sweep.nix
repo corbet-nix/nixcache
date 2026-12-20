@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# modules/sweep.nix — `services.ccch.sweep`: the store sweeper, a oneshot on a timer. Run exactly
+# modules/sweep.nix — `nixcache.sweep`: the store sweeper, a oneshot on a timer. Run exactly
 # one per store bucket (it is the only holder of delete rights on the store).
 self:
 {
@@ -10,12 +10,16 @@ self:
 }:
 let
   inherit (lib) mkOption types mapAttrsToList;
-  cfg = config.services.ccch.sweep;
+  cfg = config.nixcache.sweep;
   toml = pkgs.formats.toml { };
   configFile = toml.generate "ccch-sweep.toml" ({ edge_id = "sweep"; } // cfg.settings);
 in
 {
-  options.services.ccch.sweep = {
+  imports = [
+    (lib.mkRenamedOptionModule [ "services" "ccch" "sweep" ] [ "nixcache" "sweep" ])
+  ];
+
+  options.nixcache.sweep = {
     enable = lib.mkEnableOption "the ccch store sweeper";
     package = mkOption {
       type = types.package;

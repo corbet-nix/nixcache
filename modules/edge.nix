@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# modules/edge.nix — `services.ccch.edges.<name>`: one cache edge per attribute (endpoint, uploader,
+# modules/edge.nix — `nixcache.edges.<name>`: one cache edge per attribute (endpoint, uploader,
 # play, read reports), as the systemd service `ccch-<name>`.
 #
 # `settings` is the ccch configuration as Nix values (see the ccch README); `edge_id` defaults to the
 # attribute name. Secrets never enter the Nix store: list them in `credentials` (handed to the unit
 # with LoadCredential) and refer to them in `settings` as `/run/credentials/ccch-<name>.service/<id>`
-# (`config.services.ccch.edges.<name>.credentialPath "<id>"` builds that path).
+# (`config.nixcache.edges.<name>.credentialPath "<id>"` builds that path).
 self:
 {
   config,
@@ -23,7 +23,7 @@ let
     mapAttrsToList
     ;
   toml = pkgs.formats.toml { };
-  edges = config.services.ccch.edges;
+  edges = config.nixcache.edges;
 
   edgeModule =
     { name, config, ... }:
@@ -85,7 +85,11 @@ let
     ++ lib.optional (e.settings ? metrics_file) (dirOf e.settings.metrics_file);
 in
 {
-  options.services.ccch.edges = mkOption {
+  imports = [
+    (lib.mkRenamedOptionModule [ "services" "ccch" "edges" ] [ "nixcache" "edges" ])
+  ];
+
+  options.nixcache.edges = mkOption {
     type = types.attrsOf (types.submodule edgeModule);
     default = { };
     description = "Cache edges on this host, by name.";

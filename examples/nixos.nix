@@ -2,10 +2,10 @@
 # An edge and the sweeper on one host (also the module check of flake.nix).
 { config, ... }:
 let
-  site = config.services.ccch.edges.site;
+  site = config.nixcache.edges.site;
 in
 {
-  services.ccch.edges.site = {
+  nixcache.edges.site = {
     credentials = {
       store = "/run/secrets/store.ini";
       writer = "/run/secrets/writer.ini";
@@ -51,7 +51,7 @@ in
     };
   };
 
-  services.ccch.sweep = {
+  nixcache.sweep = {
     enable = true;
     credentials.store = "/run/secrets/store-delete.ini";
     settings = {

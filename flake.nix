@@ -47,8 +47,8 @@
         cellertools = pkgs.callPackage ./packages/cellertools.nix { };
       });
 
-      # `services.ccch.edges.<name>`: an edge (endpoint, uploader, play, read reports).
-      # `services.ccch.sweep`: the store sweeper (one per store, a timer).
+      # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
+      # `nixcache.sweep`: the store sweeper (one per store, a timer).
       nixosModules = {
         edge = import ./modules/edge.nix self;
         sweep = import ./modules/sweep.nix self;
