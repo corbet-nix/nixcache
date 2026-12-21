@@ -45,9 +45,15 @@
             ccch = pkgs.callPackage ./packages/ccch.nix { };
             kache = pkgs.callPackage ./packages/kache.nix { };
             celler = pkgs.callPackage ./packages/celler.nix { };
+            cellertools = pkgs.callPackage ./packages/cellertools.nix { };
           in
           {
-            inherit ccch kache celler;
+            inherit
+              ccch
+              kache
+              celler
+              cellertools
+              ;
             # An OCI image of the edge (for Kubernetes); `name`/`tag` can be overridden with
             # `.override { name = "registry.example/ccch"; }`.
             ccch-image = pkgs.callPackage ./packages/image.nix { inherit ccch; };
@@ -59,7 +65,9 @@
             # An OCI image of the Celler server; `name`, `tag`, and `extraContents` can be overridden
             # with `.override { name = "registry.example/celler"; tag = "custom"; }`.
             celler-image = pkgs.callPackage ./packages/celler-image.nix { inherit celler; };
-            cellertools = pkgs.callPackage ./packages/cellertools.nix { };
+            # An OCI image of the released cellertools program; `name`/`tag` can be overridden with
+            # `.override { name = "registry.example/cellertools"; tag = "custom"; }`.
+            cellertools-image = pkgs.callPackage ./packages/cellertools-image.nix { inherit cellertools; };
             wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
               src = "${ccch-src}/contrib/wasm-pack-seed";
             };
@@ -82,6 +90,7 @@
             kache
             celler
             cellertools
+            cellertools-image
             kache-corbet
             wasm-pack-seed
             ;
@@ -1138,6 +1147,45 @@
                       cfg = json.load(tf.extractfile(manifest[0]["Config"]))
                       c = cfg["config"]
                       assert c["Entrypoint"] == [f"{celler_out}/bin/cellerd"], c
+                      assert c["User"] == "65534:65534", c
+                      assert f"SSL_CERT_FILE={cacert_out}/etc/ssl/certs/ca-bundle.crt" in c["Env"], c
+                  EOF
+                  touch $out
+                '';
+            # Offline check of the cellertools OCI image: default name/tag, `.override` support, and
+            # built archive inspection. No network.
+            cellertools-image =
+              let
+                default = self.packages.x86_64-linux.cellertools-image;
+                overridden = default.override {
+                  name = "registry.example/cellertools";
+                  tag = "test";
+                };
+              in
+              assert default.imageName == "cellertools";
+              assert default.imageTag == self.packages.x86_64-linux.cellertools.version;
+              assert overridden.imageName == "registry.example/cellertools";
+              assert overridden.imageTag == "test";
+              assert builtins.isString overridden.drvPath;
+              pkgs.runCommand "cellertools-image-test"
+                {
+                  nativeBuildInputs = with pkgs; [
+                    python3
+                  ];
+                }
+                ''
+                  test -s ${default}
+                  python3 - ${default} ${self.packages.x86_64-linux.cellertools} ${pkgs.cacert} ${self.packages.x86_64-linux.cellertools.version} <<'EOF'
+                  import json, sys, tarfile
+
+                  tar_path, cellertools_out, cacert_out, version = sys.argv[1:5]
+                  with tarfile.open(tar_path, "r:*") as tf:
+                      manifest = json.load(tf.extractfile("manifest.json"))
+                      assert len(manifest) == 1, manifest
+                      assert manifest[0]["RepoTags"] == [f"cellertools:{version}"], manifest
+                      cfg = json.load(tf.extractfile(manifest[0]["Config"]))
+                      c = cfg["config"]
+                      assert c["Entrypoint"] == [f"{cellertools_out}/bin/cellertools"], c
                       assert c["User"] == "65534:65534", c
                       assert f"SSL_CERT_FILE={cacert_out}/etc/ssl/certs/ca-bundle.crt" in c["Env"], c
                   EOF
