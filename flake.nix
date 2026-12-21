@@ -1008,13 +1008,73 @@
                     };
                   };
                 };
+                fleet = mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    sqliteWal = true;
+                    requiresMountsFor = [ "/var/lib/celler" ];
+                    settings = {
+                      listen = "[::]:8080";
+                      api-endpoint = "http://127.0.0.1:8080/";
+                      database = {
+                        type = "sqlite";
+                        url = "sqlite:///var/lib/celler/db/server.db?mode=rwc";
+                      };
+                      storage = {
+                        type = "local";
+                        path = "/var/lib/celler/storage";
+                      };
+                      jwt = {
+                        rs256-public-key-file = "/etc/celler/jwt-public.pem";
+                      };
+                      compression = {
+                        type = "zstd";
+                        level = 3;
+                      };
+                    };
+                    gc.enable = true;
+                    bootstrap = {
+                      enable = true;
+                      cachesFile = pkgs.writeText "caches.json" "[]";
+                      instance = "example";
+                      adminTokenFile = "/run/secrets/celler-admin";
+                    };
+                    fleetsync = {
+                      enable = true;
+                      origin = "/fixture/origin";
+                      pins = "/fixture/pins";
+                      spool = "/fixture/spool";
+                      runDir = "/fixture/run";
+                      serverName = "fixture";
+                      mirrorBaseUrl = "https://mirror.example.test";
+                      mirrorHosts = [ "fixture-host" ];
+                      pushTokenEnc = pkgs.writeText "push.enc" "x";
+                      adminTokenEnc = pkgs.writeText "admin.enc" "x";
+                      ageKeyFile = "/fixture/age.key";
+                    };
+                  };
+                };
                 esvc = enabled.config.systemd.services;
                 etim = enabled.config.systemd.timers;
+                fsvc = fleet.config.systemd.services;
+                fpath = fleet.config.systemd.paths;
+                ftim = fleet.config.systemd.timers;
                 cellerCfgFile = enabled.config.nixcache.celler.configFile;
                 gcExec = esvc.celler-gc.serviceConfig.ExecStart;
                 cellerExec = esvc.celler.serviceConfig.ExecStart;
                 cellerExecPre = nixpkgs.lib.concatStringsSep "\n" esvc.celler.serviceConfig.ExecStartPre;
                 bootstrapExec = esvc.celler-bootstrap.serviceConfig.ExecStart;
+                unsealExec = fsvc.celler-sync-unseal.serviceConfig.ExecStart;
+                unsealEnv = fsvc.celler-sync-unseal.serviceConfig.Environment;
+                syncUntilExec = fsvc.celler-fleet-sync.serviceConfig.ExecStart;
+                mirrorExec = fsvc.celler-fleet-mirror.serviceConfig.ExecStart;
+                # The fleetsync worker is invoked by path from the until-current wrapper;
+                # its script is the sibling binary named in the wrapper.
+                syncWorkerPath =
+                  let
+                    wrapper = builtins.readFile syncUntilExec;
+                  in
+                  builtins.head (builtins.match ".*(/nix/store/[a-z0-9]+-celler-fleet-sync/bin/celler-fleet-sync).*" wrapper);
               in
               assert !(disabled.config.systemd.services ? celler);
               assert !(disabled.config.systemd.services ? celler-gc);
@@ -1031,6 +1091,93 @@
               assert builtins.elem "admin-token:/run/secrets/celler-admin"
                 esvc.celler-bootstrap.serviceConfig.LoadCredential;
               assert esvc.celler.unitConfig.RequiresMountsFor == [ "/var/lib/celler" ];
+              # fleetsync disabled by default: none of the six units exist.
+              assert !(disabled.config.systemd.services ? celler-sync-unseal);
+              assert !(disabled.config.systemd.services ? celler-fleet-sync);
+              assert !(disabled.config.systemd.services ? celler-fleet-mirror);
+              assert !(disabled.config.systemd.paths ? celler-fleet-mirror-request);
+              assert !(disabled.config.systemd.paths ? celler-fleet-sync);
+              assert !(disabled.config.systemd.timers ? celler-fleet-sync);
+              assert !(esvc ? celler-sync-unseal);
+              assert !(esvc ? celler-fleet-sync);
+              assert !(esvc ? celler-fleet-mirror);
+              assert !(enabled.config.systemd.paths ? celler-fleet-mirror-request);
+              assert !(enabled.config.systemd.paths ? celler-fleet-sync);
+              assert !(etim ? celler-fleet-sync);
+              # fleetsync enabled: all six units exist with the exact wiring.
+              assert builtins.all (a: a.assertion) fleet.config.assertions;
+              assert fsvc ? celler-sync-unseal;
+              assert fsvc ? celler-fleet-sync;
+              assert fsvc ? celler-fleet-mirror;
+              assert fpath ? celler-fleet-mirror-request;
+              assert fpath ? celler-fleet-sync;
+              assert ftim ? celler-fleet-sync;
+              assert fsvc.celler-sync-unseal.wantedBy == [ "multi-user.target" ];
+              assert fsvc.celler-sync-unseal.before == [
+                "celler-fleet-sync.service"
+                "celler-bootstrap.service"
+              ];
+              assert fsvc.celler-sync-unseal.serviceConfig.Type == "oneshot";
+              assert fsvc.celler-sync-unseal.serviceConfig.RemainAfterExit == true;
+              assert fsvc.celler-sync-unseal.serviceConfig.Environment == "SOPS_AGE_KEY_FILE=/fixture/age.key";
+              assert fsvc.celler-fleet-sync.onSuccess == [ "celler-fleet-mirror.service" ];
+              assert fsvc.celler-fleet-sync.wants == [
+                "celler.service"
+                "network-online.target"
+              ];
+              assert fsvc.celler-fleet-sync.requires == [ "celler-sync-unseal.service" ];
+              assert fsvc.celler-fleet-sync.unitConfig.RequiresMountsFor == [
+                "/fixture/origin"
+                "/fixture/pins"
+              ];
+              assert fsvc.celler-fleet-sync.serviceConfig.Type == "oneshot";
+              assert fsvc.celler-fleet-sync.serviceConfig.LoadCredential == [ "push-token:/fixture/run/push-token" ];
+              assert fsvc.celler-fleet-sync.serviceConfig.StateDirectory == "celler-sync";
+              assert fsvc.celler-fleet-sync.serviceConfig.TimeoutStartSec == "3h";
+              assert fsvc.celler-fleet-sync.serviceConfig.Nice == 15;
+              assert fsvc.celler-fleet-sync.serviceConfig.IOSchedulingClass == "idle";
+              assert fsvc.celler-fleet-mirror.after == [
+                "celler-fleet-sync.service"
+                "celler-sync-unseal.service"
+                "network-online.target"
+              ];
+              assert fsvc.celler-fleet-mirror.wants == [ "network-online.target" ];
+              assert fsvc.celler-fleet-mirror.requires == [ "celler-sync-unseal.service" ];
+              assert fsvc.celler-fleet-mirror.unitConfig.RequiresMountsFor == [ "/fixture/origin" ];
+              assert fsvc.celler-fleet-mirror.restartIfChanged == false;
+              assert fsvc.celler-fleet-mirror.stopIfChanged == false;
+              assert fsvc.celler-fleet-mirror.serviceConfig.Type == "oneshot";
+              assert fsvc.celler-fleet-mirror.serviceConfig.LoadCredential == [ "push-token:/fixture/run/push-token" ];
+              assert fsvc.celler-fleet-mirror.serviceConfig.StateDirectory == "celler-sync";
+              assert fsvc.celler-fleet-mirror.serviceConfig.TimeoutStartSec == "6h";
+              assert fsvc.celler-fleet-mirror.serviceConfig.Nice == 19;
+              assert fsvc.celler-fleet-mirror.serviceConfig.IOSchedulingClass == "idle";
+              assert fpath.celler-fleet-mirror-request.wantedBy == [ "multi-user.target" ];
+              assert fpath.celler-fleet-mirror-request.unitConfig.RequiresMountsFor == [ "/fixture/pins" ];
+              assert fpath.celler-fleet-mirror-request.pathConfig.PathChanged == "/fixture/spool/request";
+              assert fpath.celler-fleet-mirror-request.pathConfig.Unit == "celler-fleet-mirror.service";
+              assert fpath.celler-fleet-sync.wantedBy == [ "multi-user.target" ];
+              assert fpath.celler-fleet-sync.unitConfig.RequiresMountsFor == [
+                "/fixture/origin"
+                "/fixture/pins"
+              ];
+              assert fpath.celler-fleet-sync.pathConfig.PathChanged == [
+                "/fixture/origin/channels/stable.json"
+                "/fixture/pins"
+              ];
+              assert fpath.celler-fleet-sync.pathConfig.Unit == "celler-fleet-sync.service";
+              assert ftim.celler-fleet-sync.wantedBy == [ "timers.target" ];
+              assert ftim.celler-fleet-sync.timerConfig.OnActiveSec == "10min";
+              assert ftim.celler-fleet-sync.timerConfig.OnUnitInactiveSec == "1d";
+              assert ftim.celler-fleet-sync.timerConfig.RandomizedDelaySec == "2min";
+              # fleetsync must not alter the pre-existing units.
+              assert fsvc.celler.serviceConfig == esvc.celler.serviceConfig;
+              assert fsvc.celler.unitConfig == esvc.celler.unitConfig;
+              assert fsvc.celler-gc.serviceConfig == esvc.celler-gc.serviceConfig;
+              assert fsvc.celler-bootstrap.serviceConfig == esvc.celler-bootstrap.serviceConfig;
+              assert ftim.celler-gc.timerConfig == etim.celler-gc.timerConfig;
+              assert ftim.celler-bootstrap.timerConfig == etim.celler-bootstrap.timerConfig;
+              assert fleet.config.environment.etc."celler/server.toml".source == enabled.config.environment.etc."celler/server.toml".source;
               pkgs.runCommand "nixcache-celler-module-eval"
                 {
                   nativeBuildInputs = with pkgs; [
@@ -1064,6 +1211,17 @@
                   printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq -- '--instance'
                   printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq -- '--wait 90'
                   bash -n ${gcExec}
+                  bash -n ${unsealExec}
+                  bash -n ${syncUntilExec}
+                  bash -n ${mirrorExec}
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg unsealEnv} | grep -Fq 'SOPS_AGE_KEY_FILE=/fixture/age.key'
+                  grep -Fq 'cellertools fleetsync' ${syncWorkerPath}
+                  grep -Fq 'CELLER_NAME=fixture' ${syncWorkerPath}
+                  grep -Fq 'RETAIN_SETS=3' ${syncWorkerPath}
+                  grep -Fq 'cellertools fleetmirror' ${mirrorExec}
+                  grep -Fq 'MIRROR_URL=https://mirror.example.test' ${mirrorExec}
+                  grep -Fq 'MIRROR_HOSTS=' ${mirrorExec}
+                  grep -Fq 'fixture-host' ${mirrorExec}
                   touch $out
                 '';
             # Offline check of the ccch OCI image: default name/tag, `.override` support,

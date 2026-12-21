@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/celler.nix — `nixcache.celler`: parameterized Celler Nix binary cache server,
-# optional SQLite WAL pragma, periodic looping garbage collection (`celler-gc`), and
-# periodic `cellertools bootstrap` cache declaration reconciliation (`celler-bootstrap`).
+# optional SQLite WAL pragma, periodic looping garbage collection (`celler-gc`),
+# periodic `cellertools bootstrap` cache declaration reconciliation (`celler-bootstrap`), and
+# parameterized fleet replication (`celler-sync-unseal`, `celler-fleet-sync`, `celler-fleet-mirror`).
 self:
 {
   config,
@@ -45,6 +46,31 @@ let
         fi
         echo "celler-gc: pass $pass deleted $deleted orphan chunks (hit batch limit ${toString cfg.gc.chunkBatchLimit}), continuing..."
       done
+    '';
+  };
+  fleetsyncScript = pkgs.writeShellApplication {
+    name = "celler-fleet-sync";
+    runtimeInputs = [
+      cfg.fleetsync.package
+      pkgs.curl
+      config.nix.package
+    ];
+    text = ''
+      export STATE=/var/lib/celler-sync CELLER_URL=${cfg.fleetsync.url} CELLER_NAME=${cfg.fleetsync.serverName} CACHE=fleet ORIGIN=${cfg.fleetsync.origin} PINS=${cfg.fleetsync.pins} RETAIN_SETS=${toString cfg.fleetsync.retainSets}
+      exec ${cfg.fleetsync.package}/bin/cellertools fleetsync
+    '';
+  };
+  fleetMirrorScript = pkgs.writeShellApplication {
+    name = "celler-fleet-mirror";
+    runtimeInputs = [
+      cfg.fleetsync.package
+      pkgs.curl
+      config.nix.package
+    ];
+    text = ''
+      export STATE=/var/lib/celler-sync MIRROR_URL=${cfg.fleetsync.mirrorBaseUrl} MIRROR_NAME=fra CACHE=fleet ORIGIN=${cfg.fleetsync.origin} SPOOL=${cfg.fleetsync.spool}
+      export MIRROR_HOSTS='${builtins.toJSON cfg.fleetsync.mirrorHosts}'
+      exec ${cfg.fleetsync.package}/bin/cellertools fleetmirror
     '';
   };
 in
@@ -226,6 +252,121 @@ in
         };
       };
     };
+
+    fleetsync = {
+      enable = lib.mkEnableOption "the srv-side Celler fleet replication jobs (sync, mirror, unseal)";
+
+      package = mkOption {
+        type = types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.cellertools;
+        defaultText = lib.literalExpression "nixcache.packages.\${system}.cellertools";
+        description = "The cellertools package.";
+      };
+
+      url = mkOption {
+        type = types.str;
+        default = "http://127.0.0.1:8080";
+        description = "Base URL of the Celler server API.";
+      };
+
+      serverName = mkOption {
+        type = types.str;
+        default = "";
+        description = "Instance name passed to cellertools fleetsync as CELLER_NAME.";
+      };
+
+      origin = mkOption {
+        type = types.str;
+        default = "";
+        description = "Publisher origin directory read by celler-fleet-sync and celler-fleet-mirror.";
+      };
+
+      pins = mkOption {
+        type = types.str;
+        default = "";
+        description = "Package pins directory watched by celler-fleet-sync.path and read by the mirror request path unit.";
+      };
+
+      spool = mkOption {
+        type = types.str;
+        default = "";
+        description = "Mirror spool directory holding the fleet-mirror request file.";
+      };
+
+      runDir = mkOption {
+        type = types.str;
+        default = "";
+        description = "Runtime directory where celler-sync-unseal installs the unsealed push and admin tokens.";
+      };
+
+      mirrorBaseUrl = mkOption {
+        type = types.str;
+        default = "";
+        description = "Base URL of the mirror Celler API (without the cache path suffix).";
+      };
+
+      retainSets = mkOption {
+        type = types.ints.positive;
+        default = 3;
+        description = "Number of retained sets pushed by cellertools fleetsync (RETAIN_SETS).";
+      };
+
+      mirrorHosts = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Mirror host names rendered as JSON in MIRROR_HOSTS for cellertools fleetmirror.";
+      };
+
+      pushTokenEnc = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        description = "Path to the sealed push token blob unsealed into runDir/push-token.";
+      };
+
+      adminTokenEnc = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        description = "Path to the sealed admin token blob unsealed into runDir/admin-token.";
+      };
+
+      ageKeyFile = mkOption {
+        type = types.str;
+        default = "";
+        description = "Path to the sops age key passed as SOPS_AGE_KEY_FILE to celler-sync-unseal.";
+      };
+
+      timeoutSync = mkOption {
+        type = types.str;
+        default = "3h";
+        description = "TimeoutStartSec for celler-fleet-sync.service.";
+      };
+
+      timeoutMirror = mkOption {
+        type = types.str;
+        default = "6h";
+        description = "TimeoutStartSec for celler-fleet-mirror.service.";
+      };
+
+      timer = {
+        onActiveSec = mkOption {
+          type = types.str;
+          default = "10min";
+          description = "OnActiveSec value for celler-fleet-sync.timer.";
+        };
+
+        onUnitInactiveSec = mkOption {
+          type = types.str;
+          default = "1d";
+          description = "OnUnitInactiveSec value for celler-fleet-sync.timer.";
+        };
+
+        randomizedDelaySec = mkOption {
+          type = types.str;
+          default = "2min";
+          description = "RandomizedDelaySec value for celler-fleet-sync.timer.";
+        };
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable (
@@ -343,6 +484,169 @@ in
           timerConfig = {
             OnActiveSec = cfg.bootstrap.timer.onActiveSec;
             OnUnitInactiveSec = cfg.bootstrap.timer.onUnitInactiveSec;
+          };
+        };
+      })
+
+      (lib.mkIf cfg.fleetsync.enable {
+        assertions = [
+          {
+            assertion = cfg.fleetsync.serverName != "";
+            message = "nixcache.celler.fleetsync.serverName must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.origin != "";
+            message = "nixcache.celler.fleetsync.origin must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.pins != "";
+            message = "nixcache.celler.fleetsync.pins must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.spool != "";
+            message = "nixcache.celler.fleetsync.spool must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.runDir != "";
+            message = "nixcache.celler.fleetsync.runDir must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.mirrorBaseUrl != "";
+            message = "nixcache.celler.fleetsync.mirrorBaseUrl must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.pushTokenEnc != null;
+            message = "nixcache.celler.fleetsync.pushTokenEnc must be set when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.adminTokenEnc != null;
+            message = "nixcache.celler.fleetsync.adminTokenEnc must be set when nixcache.celler.fleetsync.enable is true.";
+          }
+          {
+            assertion = cfg.fleetsync.ageKeyFile != "";
+            message = "nixcache.celler.fleetsync.ageKeyFile must be non-empty when nixcache.celler.fleetsync.enable is true.";
+          }
+        ];
+
+        systemd.services.celler-sync-unseal = {
+          description = "Unseal the push token of the Celler fleet cache";
+          wantedBy = [ "multi-user.target" ];
+          before = [
+            "celler-fleet-sync.service"
+            "celler-bootstrap.service"
+          ];
+          path = [
+            pkgs.sops
+            pkgs.coreutils
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            Environment = "SOPS_AGE_KEY_FILE=${cfg.fleetsync.ageKeyFile}";
+          };
+          script = ''
+            set -eu
+            umask 077
+            install -d -m 0700 ${cfg.fleetsync.runDir}
+            trap 'rm -f ${cfg.fleetsync.runDir}/push-token.tmp' EXIT
+            sops -d --input-type binary --output-type binary ${cfg.fleetsync.pushTokenEnc} > ${cfg.fleetsync.runDir}/push-token.tmp
+            mv -f ${cfg.fleetsync.runDir}/push-token.tmp ${cfg.fleetsync.runDir}/push-token
+            sops -d --input-type binary --output-type binary ${cfg.fleetsync.adminTokenEnc} > ${cfg.fleetsync.runDir}/admin-token.tmp
+            mv -f ${cfg.fleetsync.runDir}/admin-token.tmp ${cfg.fleetsync.runDir}/admin-token
+          '';
+        };
+
+        systemd.services.celler-fleet-sync = {
+          description = "Celler: push the retained fleet closures into the cache and check completeness";
+          after = [
+            "celler-sync-unseal.service"
+            "network-online.target"
+          ];
+          wants = [
+            "celler.service"
+            "network-online.target"
+          ];
+          requires = [ "celler-sync-unseal.service" ];
+          onSuccess = [ "celler-fleet-mirror.service" ];
+          unitConfig.RequiresMountsFor = [
+            cfg.fleetsync.origin
+            cfg.fleetsync.pins
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart =
+              let
+                untilCurrent = pkgs.writeShellScript "celler-fleet-sync-until-current" ''
+                  mark() { ${pkgs.coreutils}/bin/stat -c '%n %Y %s' ${cfg.fleetsync.origin}/channels/stable.json ${cfg.fleetsync.pins} ${cfg.fleetsync.pins}/* 2>/dev/null | ${pkgs.coreutils}/bin/sha256sum; }
+                  while :; do
+                    before=$(mark)
+                    ${lib.getExe fleetsyncScript} || exit $?
+                    [ "$(mark)" = "$before" ] && exit 0
+                  done
+                '';
+              in
+              "${untilCurrent}";
+            LoadCredential = [ "push-token:${cfg.fleetsync.runDir}/push-token" ];
+            StateDirectory = "celler-sync";
+            TimeoutStartSec = cfg.fleetsync.timeoutSync;
+            Nice = 15;
+            IOSchedulingClass = "idle";
+          };
+        };
+
+        systemd.services.celler-fleet-mirror = {
+          description = "Celler: push the mirrored fleet closures into the mirror cache and check completeness";
+          after = [
+            "celler-fleet-sync.service"
+            "celler-sync-unseal.service"
+            "network-online.target"
+          ];
+          wants = [ "network-online.target" ];
+          requires = [ "celler-sync-unseal.service" ];
+          unitConfig.RequiresMountsFor = [ cfg.fleetsync.origin ];
+          restartIfChanged = false;
+          stopIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${lib.getExe fleetMirrorScript}";
+            LoadCredential = [ "push-token:${cfg.fleetsync.runDir}/push-token" ];
+            StateDirectory = "celler-sync";
+            TimeoutStartSec = cfg.fleetsync.timeoutMirror;
+            Nice = 19;
+            IOSchedulingClass = "idle";
+          };
+        };
+
+        systemd.paths.celler-fleet-mirror-request = {
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.RequiresMountsFor = [ cfg.fleetsync.pins ];
+          pathConfig = {
+            PathChanged = "${cfg.fleetsync.spool}/request";
+            Unit = "celler-fleet-mirror.service";
+          };
+        };
+
+        systemd.paths.celler-fleet-sync = {
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.RequiresMountsFor = [
+            cfg.fleetsync.origin
+            cfg.fleetsync.pins
+          ];
+          pathConfig = {
+            PathChanged = [
+              "${cfg.fleetsync.origin}/channels/stable.json"
+              cfg.fleetsync.pins
+            ];
+            Unit = "celler-fleet-sync.service";
+          };
+        };
+
+        systemd.timers.celler-fleet-sync = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnActiveSec = cfg.fleetsync.timer.onActiveSec;
+            OnUnitInactiveSec = cfg.fleetsync.timer.onUnitInactiveSec;
+            RandomizedDelaySec = cfg.fleetsync.timer.randomizedDelaySec;
           };
         };
       })

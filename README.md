@@ -36,7 +36,7 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `overlays.default` | Exposes `sccache-corbet` and `kache-toolchain-reset` on all supported systems, plus `ccch`, `kache`, `celler`, `cellertools`, `kache-corbet`, and `wasm-pack-seed` on `x86_64-linux`. |
 | `nixosModules.edge` | `nixcache.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `nixcache.sweep`: the store sweeper, a oneshot service on a timer. |
-| `nixosModules.celler` | `nixcache.celler`: Celler Nix binary cache server, optional SQLite WAL pragma, looping GC timer, and `cellertools bootstrap` reconciler. Opt-in (`enable = true`). |
+| `nixosModules.celler` | `nixcache.celler`: Celler Nix binary cache server, optional SQLite WAL pragma, looping GC timer, `cellertools bootstrap` reconciler, and parameterized fleet replication (`nixcache.celler.fleetsync`: unseal, fleet-sync, fleet-mirror, path units, timer; all values are options). Opt-in (`enable = true`). |
 | `nixosModules.default` | All three of the above (`celler` defaults to disabled). |
 | `systemManagerModules.kacheHostPolicy` | `nixcache.kacheHostPolicy`: writes kache's host layer (`/etc/kache/config.toml`). Opt-in (`enable = true`). |
 | `systemManagerModules.nixCache` | `nixcache.nixCache`: writes signed Nix binary-cache client configuration (`/etc/nix/nix.custom.conf`). Opt-in (`enable = true`). |
@@ -58,7 +58,7 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `checks.x86_64-linux.wasm-pack-seed` | Offline test of the packaged `wasm-pack-seed` wrapper. |
 | `checks.x86_64-linux.kache-wrappers` | Offline test of the packaged `kache-corbet` and `kache-toolchain-reset` wrappers. |
 | `checks.x86_64-linux.module-eval` | Evaluation of the example configuration with the default module. |
-| `checks.x86_64-linux.celler-module-eval` | Offline evaluation and checks of `nixosModules.celler` (disabled and enabled with GC and bootstrap). |
+| `checks.x86_64-linux.celler-module-eval` | Offline evaluation and checks of `nixosModules.celler` (disabled and enabled with GC and bootstrap, plus the `fleetsync` fleet-replication units). |
 | `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
 | `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
 | `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
@@ -341,7 +341,7 @@ flake input.
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.
 - `checks.x86_64-linux.celler-module-eval` evaluates `nixosModules.celler` both disabled and
-  enabled (with SQLite WAL, GC, and bootstrap), validates the generated TOML with `python3`
+  enabled (with SQLite WAL, GC, bootstrap, and fleetsync), validates the generated TOML with `python3`
   `tomllib`, inspects `ExecStart`/`ExecStartPre`/`LoadCredential`/`wantedBy`, and checks the
   generated `celler-gc` script with `bash -n`.
 - `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`,
