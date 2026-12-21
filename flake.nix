@@ -50,6 +50,9 @@
           kache = pkgs.callPackage ./packages/kache.nix { };
           celler = pkgs.callPackage ./packages/celler.nix { };
           cellertools = pkgs.callPackage ./packages/cellertools.nix { };
+          wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
+            src = "${ccch-src}/contrib/wasm-pack-seed";
+          };
         }
       );
 
@@ -126,6 +129,46 @@
           kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;
           celler = self.packages.${pkgs.stdenv.hostPlatform.system}.celler;
           cellertools = self.packages.${pkgs.stdenv.hostPlatform.system}.cellertools;
+          # Offline test of the packaged wasm-pack-seed wrapper against its upstream test suite,
+          # the bundled real wasm-pack binary, and `.override { ghBase = ...; }`.
+          wasm-pack-seed =
+            let
+              overridden = self.packages.x86_64-linux.wasm-pack-seed.override {
+                ghBase = "https://mirror.example";
+              };
+            in
+            pkgs.runCommand "wasm-pack-seed-test"
+              {
+                nativeBuildInputs = with pkgs; [
+                  bash
+                  coreutils
+                  diffutils
+                  findutils
+                  gnugrep
+                  gnused
+                  gnutar
+                  gzip
+                  python3
+                ];
+              }
+              ''
+                export HOME=$TMPDIR
+                mkdir work
+                cp ${self.packages.x86_64-linux.wasm-pack-seed}/bin/wasm-pack work/wasm-pack-seed
+                cp ${self.packages.x86_64-linux.wasm-pack-seed.siphash} work/siphash13.py
+                cp ${ccch-src}/contrib/wasm-pack-seed/wasm-pack-seed.test.sh work/wasm-pack-seed.test.sh
+                chmod -R u+w work
+                sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|g" work/wasm-pack-seed.test.sh
+                bash work/wasm-pack-seed.test.sh
+
+                mkdir -p "$TMPDIR/empty" "$TMPDIR/cache-real"
+                real_out=$(cd "$TMPDIR/empty" && WASM_PACK_CACHE="$TMPDIR/cache-real" ${self.packages.x86_64-linux.wasm-pack-seed}/bin/wasm-pack --version)
+                printf '%s\n' "$real_out" | grep -q '^wasm-pack '
+                [ -z "$(find "$TMPDIR/cache-real" -mindepth 1 ! -name '.seed.lock' -print -quit)" ]
+
+                grep -Fq 'https://mirror.example' ${overridden}/bin/wasm-pack
+                touch $out
+              '';
         }
       );
 
