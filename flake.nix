@@ -71,6 +71,13 @@
         )
       );
 
+      lib = {
+        mkDownloadProxy = import ./lib/download-proxy.nix;
+        mkKachePolicy = import ./lib/kache-policy.nix;
+        mkCacheProfile = import ./lib/ci-cache-profile.nix;
+        mkKacheConfig = import ./lib/kache-config.nix;
+      };
+
       # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
       # `nixcache.sweep`: the store sweeper (one per store, a timer).
       nixosModules = {
@@ -82,6 +89,11 @@
             self.nixosModules.sweep
           ];
         };
+      };
+
+      systemManagerModules = {
+        kacheHostPolicy = ./modules/kache-host-policy.nix;
+        default = self.systemManagerModules.kacheHostPolicy;
       };
 
       checks = forAllSystems (
@@ -139,6 +151,254 @@
             echo ${svc."ccch-sweep".serviceConfig.ExecStart} >> $out
             echo ${eval.config.systemd.timers."ccch-sweep".timerConfig.OnCalendar} >> $out
           '';
+          # Offline check of lib.mkDownloadProxy (fetchEnvSh sourcing under bash -e, cargoSource,
+          # cargoHomeConfig with and without ccidDevProfile).
+          download-proxy-eval =
+            let
+              fixture = {
+                env = {
+                  RUSTUP_DIST_SERVER = "https://rust.example.test";
+                  NPM_CONFIG_REGISTRY = "https://npm.example.test/";
+                  QUOTED_SAMPLE = "it's-ok";
+                };
+                toolEnv = {
+                  TORJS_GIT_URL = "https://git.example.test/mirror/torjs.git";
+                };
+                cargo.registry = "sparse+https://crates.example.test/index/";
+              };
+              withProfile = self.lib.mkDownloadProxy {
+                downloadProxy = fixture;
+                ccidDevProfile = "/etc/ci/dev-profile.toml";
+              };
+              withoutProfile = self.lib.mkDownloadProxy {
+                downloadProxy = fixture;
+                sourceName = "mirror";
+              };
+            in
+            assert withProfile.fetchEnv == (fixture.env // fixture.toolEnv);
+            assert withoutProfile.env == fixture.env;
+            assert withoutProfile.toolEnv == fixture.toolEnv;
+            pkgs.runCommand "download-proxy-eval"
+              {
+                nativeBuildInputs = with pkgs; [
+                  bash
+                  coreutils
+                  gnugrep
+                ];
+              }
+              ''
+                cp ${pkgs.writeText "fetch-env.sh" withProfile.fetchEnvSh} fetch-env.sh
+                sourced=$(bash -e -c '. ./fetch-env.sh' 2>&1)
+                [ -z "$sourced" ]
+                if grep -Ev '^(#.*|export [A-Za-z_][A-Za-z0-9_]*=.*|true)$' fetch-env.sh >&2; then
+                  exit 1
+                fi
+                [ "$(tail -n 1 fetch-env.sh)" = "true" ]
+                bash -e -c '. ./fetch-env.sh; [ "$RUSTUP_DIST_SERVER" = "https://rust.example.test" ]'
+                bash -e -c '. ./fetch-env.sh; [ "$TORJS_GIT_URL" = "https://git.example.test/mirror/torjs.git" ]'
+                bash -e -c '. ./fetch-env.sh; [ "$QUOTED_SAMPLE" = "it'\'''s-ok" ]'
+
+                cp ${pkgs.writeText "cargo-home-with.toml" withProfile.cargoHomeConfig} cargo-home-with.toml
+                cp ${pkgs.writeText "cargo-home-without.toml" withoutProfile.cargoHomeConfig} cargo-home-without.toml
+                cp ${pkgs.writeText "cargo-source.toml" withProfile.cargoSource} cargo-source.toml
+                grep -Fq 'include = ["/etc/ci/dev-profile.toml"]' cargo-home-with.toml
+                grep -Fq 'git-fetch-with-cli = true' cargo-home-with.toml
+                ! grep -Fq 'include =' cargo-home-without.toml
+                grep -Fq '[source.mirror]' cargo-home-without.toml
+                grep -Fq 'git-fetch-with-cli = true' cargo-home-without.toml
+                grep -Fq '[source.crates-io]' cargo-source.toml
+                ! grep -Fq '[net]' cargo-source.toml
+                touch $out
+              '';
+          # Offline check of lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig} and (on x86_64-linux)
+          # real kache binary validation of hostConfig and generated class TOML.
+          kache-lib-eval =
+            let
+              GiB = 1024 * 1024 * 1024;
+              polDefault = self.lib.mkKachePolicy { inherit (pkgs) lib; };
+              polExplain = self.lib.mkKachePolicy {
+                inherit (pkgs) lib;
+                explainMiss = true;
+              };
+              profile = {
+                toolchain = "1.99.1";
+                env = {
+                  all = {
+                    CARGO_TERM_COLOR = "always";
+                  };
+                  ci = {
+                    CARGO_INCREMENTAL = "0";
+                    CI = "1";
+                  };
+                };
+                buckets = {
+                  ci = "sccache-ci";
+                  work = "sccache-work";
+                };
+                kache = {
+                  env = {
+                    KACHE_FALLBACK = "sccache-corbet";
+                  };
+                  buckets = {
+                    trusted = "kache-trusted";
+                  };
+                  remote_env = {
+                    KACHE_S3_ENDPOINT = "https://s3.example.test";
+                    KACHE_S3_REGION = "eu-example-1";
+                  };
+                };
+                classes = {
+                  workstation = {
+                    ci_profile = false;
+                    bucket = "work";
+                    server_port = 4226;
+                    kache_store = "/var/cache/kache/work";
+                    kache_bucket = "trusted";
+                    kache_write = true;
+                    kache_profile = "writer";
+                  };
+                  runner = {
+                    ci_profile = true;
+                    incremental = true;
+                    bucket = "ci";
+                    server_port = 4227;
+                    endpoint = "http://127.0.0.1:7090";
+                    kache_store = "/var/cache/kache/runner";
+                    kache_bucket = "trusted";
+                    kache_prefetch = false;
+                    kache_readonly = true;
+                  };
+                };
+              };
+              prof = self.lib.mkCacheProfile { inherit profile; };
+              workEnv = prof.envFor "workstation";
+              runnerEnv = prof.envFor "runner";
+              cfgSmall = self.lib.mkKacheConfig {
+                inherit pkgs profile;
+                class = "workstation";
+                volumeBytes = 64 * GiB;
+                runtimeDir = "/run/user/1000/kache";
+              };
+              cfgLarge = self.lib.mkKacheConfig {
+                inherit pkgs profile;
+                class = "runner";
+                volumeBytes = 4000 * GiB;
+                fallback = "";
+              };
+              policyKeys = pkgs.lib.attrNames polDefault.policy;
+              isX86 = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+            in
+            assert polDefault.recoveryFloor (64 * GiB) == (64 * GiB) / 20;
+            assert polDefault.recoveryFloor (4000 * GiB) == 100 * GiB;
+            assert prof.toolchain == "1.99.1";
+            assert prof.endpointFor "workstation" == "https://s3.example.test";
+            assert prof.endpointFor "runner" == "http://127.0.0.1:7090";
+            assert workEnv.KACHE_CORBET_WRITE == "1";
+            assert !(workEnv ? KACHE_LOCAL_ONLY);
+            assert runnerEnv.SCCACHE_ENDPOINT == "http://127.0.0.1:7090";
+            assert runnerEnv.KACHE_REMOTE_READONLY == "1";
+            assert !(runnerEnv ? CARGO_INCREMENTAL);
+            assert runnerEnv.CI == "1";
+            pkgs.runCommand "kache-lib-eval"
+              {
+                nativeBuildInputs =
+                  (with pkgs; [
+                    coreutils
+                    gnugrep
+                  ])
+                  ++ pkgs.lib.optional isX86 self.packages.x86_64-linux.kache;
+              }
+              ''
+                set -eu
+                export HOME=$TMPDIR
+                cp ${pkgs.writeText "host-default.toml" polDefault.hostConfig} host-default.toml
+                cp ${pkgs.writeText "host-explain.toml" polExplain.hostConfig} host-explain.toml
+
+                ! grep -Fq 'explain_miss' host-default.toml
+                grep -Fxq 'explain_miss = true' host-explain.toml
+
+                for f in ${cfgSmall} ${cfgLarge} host-default.toml host-explain.toml; do
+                  ${pkgs.lib.concatMapStrings (k: ''
+                    [ "$(grep -cE '^[[:space:]]*${k}[[:space:]]*=[[:space:]]*${polDefault.policy.${k}}$' "$f")" = 1 ]
+                  '') policyKeys}
+                done
+
+                grep -Fxq 'fallback = "sccache-corbet"' ${cfgSmall}
+                grep -Fxq 'runtime_dir = "/run/user/1000/kache"' ${cfgSmall}
+                grep -Fxq 'prefetch_enabled = true' ${cfgSmall}
+                grep -Fxq 'auto_recover_min_free_bytes = ${toString ((64 * GiB) / 20)}' ${cfgSmall}
+                grep -Fxq 'endpoint = "https://s3.example.test"' ${cfgSmall}
+                grep -Fxq 'profile = "writer"' ${cfgSmall}
+
+                ! grep -Fq 'fallback =' ${cfgLarge}
+                ! grep -Fq 'runtime_dir =' ${cfgLarge}
+                grep -Fxq 'prefetch_enabled = false' ${cfgLarge}
+                grep -Fxq 'auto_recover_min_free_bytes = ${toString (100 * GiB)}' ${cfgLarge}
+                grep -Fxq 'endpoint = "http://127.0.0.1:7090"' ${cfgLarge}
+                ! grep -Fq 'profile =' ${cfgLarge}
+
+                ${pkgs.lib.optionalString isX86 ''
+                  KACHE_CONFIG="$PWD/host-default.toml" kache config list > /dev/null
+                  KACHE_CONFIG="$PWD/host-explain.toml" kache config list > /dev/null
+                  KACHE_CONFIG="${cfgSmall}" kache config list > /dev/null
+                  KACHE_CONFIG="${cfgLarge}" kache config list > /dev/null
+                ''}
+                touch $out
+              '';
+          # Offline check of systemManagerModules.kacheHostPolicy with nixpkgs.lib.evalModules.
+          kache-host-policy-eval =
+            let
+              stub = {
+                options.environment.etc = nixpkgs.lib.mkOption {
+                  type = nixpkgs.lib.types.attrsOf (
+                    nixpkgs.lib.types.submodule {
+                      options.text = nixpkgs.lib.mkOption {
+                        type = nixpkgs.lib.types.nullOr nixpkgs.lib.types.str;
+                        default = null;
+                      };
+                    }
+                  );
+                  default = { };
+                };
+              };
+              evalMod =
+                extra:
+                nixpkgs.lib.evalModules {
+                  modules = [
+                    stub
+                    self.systemManagerModules.kacheHostPolicy
+                    extra
+                  ];
+                };
+              disabled = evalMod { };
+              enabled = evalMod { nixcache.kacheHostPolicy.enable = true; };
+              explain = evalMod {
+                nixcache.kacheHostPolicy = {
+                  enable = true;
+                  explainMiss = true;
+                };
+              };
+              expectedDefault = (self.lib.mkKachePolicy { inherit (nixpkgs) lib; }).hostConfig;
+              expectedExplain =
+                (self.lib.mkKachePolicy {
+                  inherit (nixpkgs) lib;
+                  explainMiss = true;
+                }).hostConfig;
+            in
+            assert !(disabled.config.environment.etc ? "kache/config.toml");
+            assert enabled.config.environment.etc."kache/config.toml".text == expectedDefault;
+            assert explain.config.environment.etc."kache/config.toml".text == expectedExplain;
+            pkgs.runCommand "kache-host-policy-eval" { } ''
+              cp ${
+                pkgs.writeText "enabled.toml" enabled.config.environment.etc."kache/config.toml".text
+              } enabled.toml
+              cp ${
+                pkgs.writeText "explain.toml" explain.config.environment.etc."kache/config.toml".text
+              } explain.toml
+              ! grep -Fq 'explain_miss' enabled.toml
+              grep -Fxq 'explain_miss = true' explain.toml
+              touch $out
+            '';
         }
         // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;

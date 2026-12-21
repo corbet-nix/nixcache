@@ -30,21 +30,30 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `nixosModules.edge` | `nixcache.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `nixcache.sweep`: the store sweeper, a oneshot service on a timer. |
 | `nixosModules.default` | Both of the above. |
-
-The old paths `services.ccch.edges` and `services.ccch.sweep` still work and warn (renamed to `nixcache.edges` and `nixcache.sweep`).
+| `systemManagerModules.kacheHostPolicy` | `nixcache.kacheHostPolicy`: writes kache's host layer (`/etc/kache/config.toml`). Opt-in (`enable = true`). |
+| `systemManagerModules.default` | `kacheHostPolicy`. |
+| `lib.mkDownloadProxy` | Builtins-only builder returning `env`, `toolEnv`, `fetchEnv`, `fetchEnvSh`, `cargoSource`, and `cargoHomeConfig`. |
+| `lib.mkKachePolicy` | Shared kache policy table (`policy`), free-space floor rule (`recoveryFloor`), and host layer (`hostConfig`). |
+| `lib.mkCacheProfile` | Builtins-only view over a compile-cache profile (`p`, `toolchain`, `classNames`, `envFor`, `endpointFor`). |
+| `lib.mkKacheConfig` | Renders a class `kache-<class>.toml` file from a compile-cache profile, store volume size, and policy. |
 | `checks.<system>.ccch` | The `ccch` package. |
 | `checks.x86_64-linux.kache` | The `kache` package. |
 | `checks.x86_64-linux.celler` | The `celler` package. |
 | `checks.x86_64-linux.celler-image` | Offline check of `celler-image` (default name/tag, `.override`, and OCI config). |
 | `checks.x86_64-linux.cellertools` | The `cellertools` package. |
 | `checks.<system>.module-eval` | Evaluation of the example configuration with the default module. |
+| `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
+| `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
+| `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
 | `formatter.<system>` | `nixfmt-rfc-style`. |
+
+The old paths `services.ccch.edges` and `services.ccch.sweep` still work and warn (renamed to `nixcache.edges` and `nixcache.sweep`).
 
 Systems are `x86_64-linux` and `aarch64-linux`; `kache`, `celler` and `cellertools` are released for `x86_64-linux` only.
 
 ## Usage
 
-The flake has no `homeManagerModules`, `systemManagerModules` or `lib` outputs.
+The flake has no `homeManagerModules` output.
 
 ```nix
 {
@@ -177,6 +186,24 @@ covers the directory of `metrics_file` when that setting is present.
 The value of `settings` is passed to ccch unchanged (with `edge_id = "sweep"`); the meaning of the
 individual keys is defined by ccch's own configuration format.
 
+## Options: `nixcache.kacheHostPolicy` (system-manager)
+
+Import `nixcache.systemManagerModules.kacheHostPolicy` (or `nixcache.systemManagerModules.default`) and set `nixcache.kacheHostPolicy.enable = true;` to write kache's host layer at `/etc/kache/config.toml`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.kacheHostPolicy.enable` | boolean | `false` | Write `/etc/kache/config.toml` with the kache host-layer policy. |
+| `nixcache.kacheHostPolicy.explainMiss` | boolean | `false` | Emit `explain_miss = true` in `[cache]`. |
+| `nixcache.kacheHostPolicy.extraPolicy` | attribute set of strings | `{ }` | Extra or overriding `[cache]` policy keys (TOML value strings). |
+| `nixcache.kacheHostPolicy.text` | string | `mkKachePolicy` `hostConfig` | Rendered file text; override to supply pre-built policy text directly. |
+
+## Library helpers (`lib.*`)
+
+- `lib.mkDownloadProxy { downloadProxy, ccidDevProfile ? null, sourceName ? "fleet-cache", headerComment ? ... }` — builtins-only builder returning `{ env, toolEnv, fetchEnv, fetchEnvSh, cargoSource, cargoHomeConfig }`.
+- `lib.mkKachePolicy { lib, explainMiss ? false, extraPolicy ? { } }` — returns `{ policy, recoveryFloor, hostConfig }`. `recoveryFloor volumeBytes` returns `min (volumeBytes / 20) (100 GiB)`.
+- `lib.mkCacheProfile { profile }` — builtins-only view returning `{ p, toolchain, classNames, envFor, endpointFor }`.
+- `lib.mkKacheConfig { pkgs, profile, class, volumeBytes, policy ? null, runtimeDir ? null, fallback ? null }` — writes `kache-<class>.toml` for `KACHE_CONFIG`.
+
 ## Kubernetes
 
 `packages.<system>.ccch-image` holds no secret and runs as uid/gid `65534`. Mount the configuration
@@ -205,6 +232,10 @@ flake input.
   example configuration and a minimal tmpfs root, and writes the `ExecStart` of `ccch-site` and
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.
+- `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`, and
+  `checks.<system>.kache-host-policy-eval` verify the `lib.*` helpers and
+  `systemManagerModules.kacheHostPolicy` offline (including `kache config list` validation on
+  `x86_64-linux`).
 
 Continuous integration selects checks in `.ci/ccid.toml` and runs them through `.ci/run-cached.sh`
 with a cached result store:
