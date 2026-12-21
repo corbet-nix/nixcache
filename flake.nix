@@ -52,14 +52,17 @@
         // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
           let
             kache = pkgs.callPackage ./packages/kache.nix { };
+            celler = pkgs.callPackage ./packages/celler.nix { };
           in
           {
-            inherit kache;
+            inherit kache celler;
             kache-corbet = pkgs.callPackage ./packages/kache-corbet.nix {
               inherit kache;
               src = "${ccch-src}/contrib/kache/kache-corbet";
             };
-            celler = pkgs.callPackage ./packages/celler.nix { };
+            # An OCI image of the Celler server; `name`, `tag`, and `extraContents` can be overridden
+            # with `.override { name = "registry.example/celler"; tag = "custom"; }`.
+            celler-image = pkgs.callPackage ./packages/celler-image.nix { inherit celler; };
             cellertools = pkgs.callPackage ./packages/cellertools.nix { };
             wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
               src = "${ccch-src}/contrib/wasm-pack-seed";
@@ -141,6 +144,46 @@
           kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;
           celler = self.packages.${pkgs.stdenv.hostPlatform.system}.celler;
           cellertools = self.packages.${pkgs.stdenv.hostPlatform.system}.cellertools;
+          # Offline check of the Celler OCI image: default name/tag, `.override` support, and
+          # built archive inspection. No network.
+          celler-image =
+            let
+              default = self.packages.x86_64-linux.celler-image;
+              overridden = default.override {
+                name = "registry.example/celler";
+                tag = "test";
+                extraContents = [ self.packages.x86_64-linux.cellertools ];
+              };
+            in
+            assert default.imageName == "celler";
+            assert default.imageTag == self.packages.x86_64-linux.celler.version;
+            assert overridden.imageName == "registry.example/celler";
+            assert overridden.imageTag == "test";
+            assert builtins.isString overridden.drvPath;
+            pkgs.runCommand "celler-image-test"
+              {
+                nativeBuildInputs = with pkgs; [
+                  python3
+                ];
+              }
+              ''
+                test -s ${default}
+                python3 - ${default} ${self.packages.x86_64-linux.celler} ${pkgs.cacert} ${self.packages.x86_64-linux.celler.version} <<'EOF'
+                import json, sys, tarfile
+
+                tar_path, celler_out, cacert_out, version = sys.argv[1:5]
+                with tarfile.open(tar_path, "r:*") as tf:
+                    manifest = json.load(tf.extractfile("manifest.json"))
+                    assert len(manifest) == 1, manifest
+                    assert manifest[0]["RepoTags"] == [f"celler:{version}"], manifest
+                    cfg = json.load(tf.extractfile(manifest[0]["Config"]))
+                    c = cfg["config"]
+                    assert c["Entrypoint"] == [f"{celler_out}/bin/cellerd"], c
+                    assert c["User"] == "65534:65534", c
+                    assert f"SSL_CERT_FILE={cacert_out}/etc/ssl/certs/ca-bundle.crt" in c["Env"], c
+                EOF
+                touch $out
+              '';
           # Offline test of the packaged wasm-pack-seed wrapper against its upstream test suite,
           # the bundled real wasm-pack binary, and `.override { ghBase = ...; }`.
           wasm-pack-seed =
