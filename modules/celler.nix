@@ -51,7 +51,7 @@ let
   fleetsyncScript = pkgs.writeShellApplication {
     name = "celler-fleet-sync";
     runtimeInputs = [
-      cfg.fleetsync.package
+      cfg.package
       pkgs.curl
       config.nix.package
     ];
@@ -63,7 +63,7 @@ let
   fleetMirrorScript = pkgs.writeShellApplication {
     name = "celler-fleet-mirror";
     runtimeInputs = [
-      cfg.fleetsync.package
+      cfg.package
       pkgs.curl
       config.nix.package
     ];
@@ -548,7 +548,7 @@ in
             set -eu
             umask 077
             install -d -m 0700 ${cfg.fleetsync.runDir}
-            trap 'rm -f ${cfg.fleetsync.runDir}/push-token.tmp' EXIT
+            trap 'rm -f ${cfg.fleetsync.runDir}/push-token.tmp ${cfg.fleetsync.runDir}/admin-token.tmp' EXIT
             sops -d --input-type binary --output-type binary ${cfg.fleetsync.pushTokenEnc} > ${cfg.fleetsync.runDir}/push-token.tmp
             mv -f ${cfg.fleetsync.runDir}/push-token.tmp ${cfg.fleetsync.runDir}/push-token
             sops -d --input-type binary --output-type binary ${cfg.fleetsync.adminTokenEnc} > ${cfg.fleetsync.runDir}/admin-token.tmp
@@ -559,6 +559,7 @@ in
         systemd.services.celler-fleet-sync = {
           description = "Celler: push the retained fleet closures into the cache and check completeness";
           after = [
+            "celler.service"
             "celler-sync-unseal.service"
             "network-online.target"
           ];

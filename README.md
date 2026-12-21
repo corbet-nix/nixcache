@@ -341,7 +341,7 @@ flake input.
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.
 - `checks.x86_64-linux.celler-module-eval` evaluates `nixosModules.celler` both disabled and
-  enabled (with SQLite WAL, GC, bootstrap, and fleetsync), validates the generated TOML with `python3`
+  enabled (with SQLite WAL, GC, bootstrap), validates the generated TOML with `python3`
   `tomllib`, inspects `ExecStart`/`ExecStartPre`/`LoadCredential`/`wantedBy`, and checks the
   generated `celler-gc` script with `bash -n`.
 - `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`,

@@ -1068,13 +1068,6 @@
                 unsealEnv = fsvc.celler-sync-unseal.serviceConfig.Environment;
                 syncUntilExec = fsvc.celler-fleet-sync.serviceConfig.ExecStart;
                 mirrorExec = fsvc.celler-fleet-mirror.serviceConfig.ExecStart;
-                # The fleetsync worker is invoked by path from the until-current wrapper;
-                # its script is the sibling binary named in the wrapper.
-                syncWorkerPath =
-                  let
-                    wrapper = builtins.readFile syncUntilExec;
-                  in
-                  builtins.head (builtins.match ".*(/nix/store/[a-z0-9]+-celler-fleet-sync/bin/celler-fleet-sync).*" wrapper);
               in
               assert !(disabled.config.systemd.services ? celler);
               assert !(disabled.config.systemd.services ? celler-gc);
@@ -1120,6 +1113,11 @@
               assert fsvc.celler-sync-unseal.serviceConfig.Type == "oneshot";
               assert fsvc.celler-sync-unseal.serviceConfig.RemainAfterExit == true;
               assert fsvc.celler-sync-unseal.serviceConfig.Environment == "SOPS_AGE_KEY_FILE=/fixture/age.key";
+              assert fsvc.celler-fleet-sync.after == [
+                "celler.service"
+                "celler-sync-unseal.service"
+                "network-online.target"
+              ];
               assert fsvc.celler-fleet-sync.onSuccess == [ "celler-fleet-mirror.service" ];
               assert fsvc.celler-fleet-sync.wants == [
                 "celler.service"
@@ -1215,13 +1213,22 @@
                   bash -n ${syncUntilExec}
                   bash -n ${mirrorExec}
                   printf '%s\n' ${nixpkgs.lib.escapeShellArg unsealEnv} | grep -Fq 'SOPS_AGE_KEY_FILE=/fixture/age.key'
-                  grep -Fq 'cellertools fleetsync' ${syncWorkerPath}
-                  grep -Fq 'CELLER_NAME=fixture' ${syncWorkerPath}
-                  grep -Fq 'RETAIN_SETS=3' ${syncWorkerPath}
+                  syncWorkerPath=$(grep -Eo '/nix/store/[a-z0-9]+-celler-fleet-sync/bin/celler-fleet-sync' ${syncUntilExec} | head -n 1)
+                  test -n "$syncWorkerPath"
+                  grep -Fq 'cellertools fleetsync' "$syncWorkerPath"
+                  grep -Fq 'CELLER_URL=http://127.0.0.1:8080' "$syncWorkerPath"
+                  grep -Fq 'CELLER_NAME=fixture' "$syncWorkerPath"
+                  grep -Fq 'ORIGIN=/fixture/origin' "$syncWorkerPath"
+                  grep -Fq 'PINS=/fixture/pins' "$syncWorkerPath"
+                  grep -Fq 'RETAIN_SETS=3' "$syncWorkerPath"
+                  grep -Fq '/bin/celler' "$syncWorkerPath"
                   grep -Fq 'cellertools fleetmirror' ${mirrorExec}
                   grep -Fq 'MIRROR_URL=https://mirror.example.test' ${mirrorExec}
+                  grep -Fq 'ORIGIN=/fixture/origin' ${mirrorExec}
+                  grep -Fq 'SPOOL=/fixture/spool' ${mirrorExec}
                   grep -Fq 'MIRROR_HOSTS=' ${mirrorExec}
                   grep -Fq 'fixture-host' ${mirrorExec}
+                  grep -Fq '/bin/celler' ${mirrorExec}
                   touch $out
                 '';
             # Offline check of the ccch OCI image: default name/tag, `.override` support,
