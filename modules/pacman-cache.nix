@@ -62,22 +62,23 @@ in
   config = lib.mkMerge [
     # Assertions are only emitted into a schema that declares `assertions`
     # (system-manager does; minimal callers may not). A caller without them
-    # still gets the proxyUrl check below (a failed evaluation).
+    # still gets the checks below, which throw from the entries they read.
     (lib.optionalAttrs hasAssertions (lib.mkIf cfg.enable {
-      assertions = [
-        {
-          assertion = cfg.proxyUrl != "";
-          message = "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled.";
-        }
-      ];
+      assertions =
+        [
+          {
+            assertion = cfg.proxyUrl != "";
+            message = "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled.";
+          }
+        ]
+        # Masking on a schema without systemd.maskedUnits would silently do
+        # nothing, so it is an assertion when the schema has assertions (and a
+        # throwing entry below when it has not).
+        ++ lib.optional (!hasMaskedUnits) {
+          assertion = cfg.maskTimers == [ ];
+          message = "nixcache.pacmanCache.maskTimers is set but this system-manager schema has no systemd.maskedUnits option.";
+        };
     }))
-    # Never write a mirrorlist line with an empty proxy base: fail when enabled
-    # without a proxy URL even if the caller has no `assertions` option (the
-    # check is a throwing etc entry, so it bites only when config is forced).
-    (lib.mkIf (cfg.enable && cfg.proxyUrl == "" && !hasAssertions) {
-      environment.etc."pacman.d/pacman-cache-proxy-url".text =
-        throw "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled.";
-    })
 
     (lib.mkIf cfg.enable {
       environment.etc = lib.mkMerge [
@@ -85,10 +86,16 @@ in
           name: m:
           lib.nameValuePair "pacman.d/${name}" {
             replaceExisting = true;
+            # Never write a mirrorlist line with an empty proxy base: reading
+            # the mirrorlist itself fails rather than emitting a broken
+            # `Server =` line.
             text =
-              lib.optionalString (m.comment != "") "${m.comment}\n"
-              + "Server = ${cfg.proxyUrl}${m.proxyTail}\n"
-              + "Server = ${m.fallbackUrl}\n";
+              if cfg.proxyUrl == "" then
+                throw "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled."
+              else
+                lib.optionalString (m.comment != "") "${m.comment}\n"
+                + "Server = ${cfg.proxyUrl}${m.proxyTail}\n"
+                + "Server = ${m.fallbackUrl}\n";
           }
         ) cfg.mirrorlists)
         (lib.mkIf cfg.dropLocalCache {
@@ -111,15 +118,16 @@ in
       ];
     })
 
-    # Only emit `systemd.maskedUnits` into a schema that declares it.
-    # A caller without it is fine when nothing is masked; masking timers
-    # there would silently do nothing, so it fails instead.
+    # Only emit `systemd.maskedUnits` into a schema that declares it, and only
+    # while the module is enabled (maskTimers on a disabled module does
+    # nothing). A caller without the option is fine when nothing is masked;
+    # masking timers there would silently do nothing, so it fails instead.
     (lib.optionalAttrs hasMaskedUnits (
-      lib.mkIf (cfg.maskTimers != [ ]) { systemd.maskedUnits = cfg.maskTimers; }
+      lib.mkIf (cfg.enable && cfg.maskTimers != [ ]) { systemd.maskedUnits = cfg.maskTimers; }
     ))
 
     # Masking on a schema without systemd.maskedUnits would silently do
-    # nothing, so it fails instead (again, only when config is forced).
+    # nothing, so it fails instead (only when config is forced).
     (lib.mkIf (cfg.enable && cfg.maskTimers != [ ] && !hasMaskedUnits) {
       environment.etc."pacman.d/pacman-cache-masked-units".text =
         throw "nixcache.pacmanCache.maskTimers is set but this system-manager schema has no systemd.maskedUnits option.";

@@ -548,15 +548,22 @@
                     extra
                   ];
                 };
+              # A schema with `assertions` but no `systemd.maskedUnits`.
+              assertStub = {
+                imports = [ stub ];
+                options.assertions = fullStub.options.assertions;
+              };
               evalMod = evalWith fullStub;
+              evalAssertOnly = evalWith assertStub;
               # Fails (throws) exactly when an assertion is false.
-              assertsOn =
-                extra:
+              assertsOnWith =
+                evalFn: extra:
                 builtins.tryEval (
                   lib.asserts.assertMsg
-                    (builtins.all (a: a.assertion) (evalMod extra).config.assertions)
-                    (lib.concatMapStringsSep "; " (a: a.message) (evalMod extra).config.assertions)
+                    (builtins.all (a: a.assertion) (evalFn extra).config.assertions)
+                    (lib.concatMapStringsSep "; " (a: a.message) (evalFn extra).config.assertions)
                 );
+              assertsOn = assertsOnWith evalMod;
               mirrorlists = {
                 mirrorlist = {
                   proxyTail = "/$repo/os/$arch";
@@ -637,7 +644,15 @@
                   maskTimers = [ "cachyos-rate-mirrors.timer" ];
                 };
               }).config.environment.etc."pacman.d/pacman-cache-masked-units".text).success;
-            # proxyUrl = "" is rejected when enabled, with or without `assertions`.
+            # A disabled module masks nothing, even with maskTimers set.
+            assert (evalMod {
+              nixcache.pacmanCache = {
+                enable = false;
+                maskTimers = [ "cachyos-rate-mirrors.timer" ];
+              };
+            }).config.systemd.maskedUnits == [ ];
+            # proxyUrl = "" is rejected when enabled, with or without `assertions`:
+            # the assertion fails, and reading any mirrorlist throws.
             assert !(assertsOn {
               nixcache.pacmanCache = {
                 enable = true;
@@ -649,8 +664,23 @@
                 nixcache.pacmanCache = {
                   enable = true;
                   proxyUrl = "";
+                  mirrorlists = {
+                    mirrorlist = {
+                      proxyTail = "/$repo/os/$arch";
+                      fallbackUrl = "https://geo.mirror.example.test/$repo/os/$arch";
+                    };
+                  };
                 };
-              }).config.environment.etc."pacman.d/pacman-cache-proxy-url".text).success;
+              }).config.environment.etc."pacman.d/mirrorlist".text).success;
+            # maskTimers without systemd.maskedUnits fails in a schema with
+            # `assertions` too, not only on the minimal one.
+            assert !(assertsOnWith evalAssertOnly {
+              nixcache.pacmanCache = {
+                enable = true;
+                proxyUrl = "http://arch.cache.example.test";
+                maskTimers = [ "cachyos-rate-mirrors.timer" ];
+              };
+            }).success;
             assert (assertsOn {
               nixcache.pacmanCache = {
                 enable = true;
@@ -1130,18 +1160,54 @@
               assert !(disabled.config.systemd.services ? celler-bootstrap);
               assert !(disabled.config.environment.etc ? "celler/server.toml");
               assert builtins.all (a: a.assertion) enabled.config.assertions;
-              # bootstrap.enable without cachesFile/adminTokenFile/instance fails its assertions.
+              # bootstrap.enable passes its assertions with all three options,
+              # and fails when each of cachesFile/adminTokenFile/instance is
+              # missing on its own.
               assert
-                !(builtins.tryEval (
-                  nixpkgs.lib.asserts.assertMsg
-                    (builtins.all (a: a.assertion) (mkCellerEval {
-                      nixcache.celler = {
-                        enable = true;
-                        bootstrap.enable = true;
-                      };
-                    }).config.assertions)
-                    "bootstrap assertions"
-                )).success;
+                builtins.all (a: a.assertion) (mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    bootstrap = {
+                      enable = true;
+                      cachesFile = pkgs.writeText "caches.json" "[]";
+                      instance = "example";
+                      adminTokenFile = "/run/secrets/celler-admin";
+                    };
+                  };
+                }).config.assertions;
+              assert
+                nixpkgs.lib.any (a: !a.assertion) (mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    bootstrap = {
+                      enable = true;
+                      instance = "example";
+                      adminTokenFile = "/run/secrets/celler-admin";
+                    };
+                  };
+                }).config.assertions;
+              assert
+                nixpkgs.lib.any (a: !a.assertion) (mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    bootstrap = {
+                      enable = true;
+                      cachesFile = pkgs.writeText "caches.json" "[]";
+                      adminTokenFile = "/run/secrets/celler-admin";
+                    };
+                  };
+                }).config.assertions;
+              assert
+                nixpkgs.lib.any (a: !a.assertion) (mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    bootstrap = {
+                      enable = true;
+                      cachesFile = pkgs.writeText "caches.json" "[]";
+                      instance = "example";
+                    };
+                  };
+                }).config.assertions;
               assert esvc ? celler;
               assert esvc ? celler-gc;
               assert esvc ? celler-bootstrap;
