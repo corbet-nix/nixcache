@@ -39,7 +39,9 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `nixosModules.celler` | `nixcache.celler`: Celler Nix binary cache server, optional SQLite WAL pragma, looping GC timer, and `cellertools bootstrap` reconciler. Opt-in (`enable = true`). |
 | `nixosModules.default` | All three of the above (`celler` defaults to disabled). |
 | `systemManagerModules.kacheHostPolicy` | `nixcache.kacheHostPolicy`: writes kache's host layer (`/etc/kache/config.toml`). Opt-in (`enable = true`). |
-| `systemManagerModules.default` | `kacheHostPolicy`. |
+| `systemManagerModules.nixCache` | `nixcache.nixCache`: writes signed Nix binary-cache client configuration (`/etc/nix/nix.custom.conf`). Opt-in (`enable = true`). |
+| `systemManagerModules.pacmanCache` | `nixcache.pacmanCache`: pacman caching-proxy mirrorlists with public fallback and a `paccache` cleanup hook. Opt-in (`enable = true`). |
+| `systemManagerModules.default` | `kacheHostPolicy`, `nixCache`, and `pacmanCache` (all disabled by default). |
 | `lib.mkDownloadProxy` | Builtins-only builder returning `env`, `toolEnv`, `fetchEnv`, `fetchEnvSh`, `cargoSource`, and `cargoHomeConfig`. |
 | `lib.mkKachePolicy` | Shared kache policy table (`policy`), free-space floor rule (`recoveryFloor`), and host layer (`hostConfig`). |
 | `lib.mkCacheProfile` | Builtins-only view over a compile-cache profile (`p`, `toolchain`, `classNames`, `envFor`, `endpointFor`). |
@@ -60,6 +62,8 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
 | `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
 | `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
+| `checks.<system>.nix-cache-eval` | Offline evaluation of `systemManagerModules.nixCache` (disabled and enabled, deduplication, `connect-timeout`). |
+| `checks.<system>.pacman-cache-eval` | Offline evaluation of `systemManagerModules.pacmanCache` (mirrorlists, cleanup hook, masked timers) and `systemManagerModules.default`. |
 | `checks.<system>.cache-front-eval` | Offline evaluation and `nginx -t` validation of `lib.mkCacheFront` (full and minimal variants plus exporter HCL). |
 | `formatter.<system>` | `nixfmt-rfc-style`. |
 
@@ -270,6 +274,32 @@ Import `nixcache.systemManagerModules.kacheHostPolicy` (or `nixcache.systemManag
 | `nixcache.kacheHostPolicy.extraPolicy` | attribute set of strings | `{ }` | Extra or overriding `[cache]` policy keys (TOML value strings). |
 | `nixcache.kacheHostPolicy.text` | string | `mkKachePolicy` `hostConfig` | Rendered file text; override to supply pre-built policy text directly. |
 
+## Options: `nixcache.nixCache` (system-manager)
+
+Import `nixcache.systemManagerModules.nixCache` (or `nixcache.systemManagerModules.default`) and set `nixcache.nixCache.enable = true;` to write `/etc/nix/nix.custom.conf` with `extra-substituters`, `extra-trusted-public-keys`, and optional `connect-timeout` (for Determinate Nix hosts).
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.nixCache.enable` | boolean | `false` | Write `/etc/nix/nix.custom.conf`. |
+| `nixcache.nixCache.substituters` | list of strings | `[ ]` | Ordered binary cache URLs (deduplicated). |
+| `nixcache.nixCache.trustedPublicKeys` | list of strings | `[ ]` | Ordered public keys corresponding to `substituters` (deduplicated). |
+| `nixcache.nixCache.extraExperimentalFeatures` | list of strings | `[ "nix-command" "flakes" ]` | Extra features via `extra-experimental-features =`, appended (never replacing platform defaults). |
+| `nixcache.nixCache.connectTimeout` | null or positive integer | `null` | Optional `connect-timeout` in seconds. |
+| `nixcache.nixCache.replaceExisting` | boolean | `true` | Passed to `environment.etc."nix/nix.custom.conf".replaceExisting`. |
+| `nixcache.nixCache.headerComment` | string | `"# Managed by nixcache systemManagerModules.nixCache."` | Header line at the top of the file (empty for none). |
+
+## Options: `nixcache.pacmanCache` (system-manager)
+
+Import `nixcache.systemManagerModules.pacmanCache` (or `nixcache.systemManagerModules.default`) and set `nixcache.pacmanCache.enable = true;` to point pacman mirrorlists at a LAN caching proxy (such as `pacoloco`) with public fallback mirrors, and to drop the local package cache after each transaction. Callers declare `pacman-contrib` in their own package list.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.pacmanCache.enable` | boolean | `false` | Write mirrorlists and the cleanup hook. |
+| `nixcache.pacmanCache.proxyUrl` | string | — (required when enabled) | Caching-proxy base URL (must be non-empty when enabled). |
+| `nixcache.pacmanCache.mirrorlists` | attribute set of submodules | `{ }` | Each `<name>` writes `/etc/pacman.d/<name>`: `proxyTail`, `fallbackUrl`, and optional `comment` (default `""`). |
+| `nixcache.pacmanCache.dropLocalCache` | boolean | `true` | Write `pacman.d/hooks/90-paccache.hook` running `paccache -rk0`. |
+| `nixcache.pacmanCache.maskTimers` | list of strings | `[ ]` | Units masked via `systemd.maskedUnits` (e.g. mirror-ranking timers). |
+
 ## Library helpers (`lib.*`)
 
 - `lib.mkDownloadProxy { downloadProxy, ccidDevProfile ? null, sourceName ? "fleet-cache", headerComment ? ... }` — builtins-only builder returning `{ env, toolEnv, fetchEnv, fetchEnvSh, cargoSource, cargoHomeConfig }`.
@@ -315,8 +345,9 @@ flake input.
   `tomllib`, inspects `ExecStart`/`ExecStartPre`/`LoadCredential`/`wantedBy`, and checks the
   generated `celler-gc` script with `bash -n`.
 - `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`,
-  `checks.<system>.kache-host-policy-eval`, and `checks.<system>.cache-front-eval` verify the
-  `lib.*` helpers and `systemManagerModules.kacheHostPolicy` offline (including `kache config list`
+  `checks.<system>.kache-host-policy-eval`, `checks.<system>.nix-cache-eval`,
+  `checks.<system>.pacman-cache-eval`, and `checks.<system>.cache-front-eval` verify the
+  `lib.*` helpers and the system-manager modules offline (including `kache config list`
   validation on `x86_64-linux` and `nginx -t` validation of generated cache-front configs).
 
 Continuous integration selects checks in `.ci/ccid.toml` and runs them through `.ci/run-cached.sh`

@@ -113,7 +113,15 @@
 
       systemManagerModules = {
         kacheHostPolicy = ./modules/kache-host-policy.nix;
-        default = self.systemManagerModules.kacheHostPolicy;
+        nixCache = ./modules/nix-cache.nix;
+        pacmanCache = ./modules/pacman-cache.nix;
+        default = {
+          imports = [
+            self.systemManagerModules.kacheHostPolicy
+            self.systemManagerModules.nixCache
+            self.systemManagerModules.pacmanCache
+          ];
+        };
       };
 
       checks = forAllSystems (
@@ -417,6 +425,183 @@
               } explain.toml
               ! grep -Fq 'explain_miss' enabled.toml
               grep -Fxq 'explain_miss = true' explain.toml
+              touch $out
+            '';
+          # Offline check of systemManagerModules.nixCache with nixpkgs.lib.evalModules.
+          nix-cache-eval =
+            let
+              lib = nixpkgs.lib;
+              stub = {
+                options.environment.etc = lib.mkOption {
+                  type = lib.types.attrsOf (
+                    lib.types.submodule {
+                      options.text = lib.mkOption {
+                        type = lib.types.nullOr lib.types.str;
+                        default = null;
+                      };
+                      options.replaceExisting = lib.mkOption {
+                        type = lib.types.bool;
+                        default = false;
+                      };
+                    }
+                  );
+                  default = { };
+                };
+              };
+              evalMod =
+                extra:
+                lib.evalModules {
+                  modules = [
+                    stub
+                    self.systemManagerModules.nixCache
+                    extra
+                  ];
+                };
+              disabled = evalMod { };
+              enabled = evalMod {
+                nixcache.nixCache = {
+                  enable = true;
+                  substituters = [
+                    "https://cache.example.test"
+                    "https://cache.example.test"
+                    "https://mirror.example.test"
+                  ];
+                  trustedPublicKeys = [
+                    "cache.example.test-1:AAA="
+                    "cache.example.test-1:AAA="
+                  ];
+                  connectTimeout = 10;
+                };
+              };
+              text = enabled.config.environment.etc."nix/nix.custom.conf".text;
+            in
+            assert !(disabled.config.environment.etc ? "nix/nix.custom.conf");
+            assert enabled.config.environment.etc."nix/nix.custom.conf".replaceExisting == true;
+            assert lib.hasInfix "extra-experimental-features = nix-command flakes\n" text;
+            assert lib.hasInfix "extra-substituters = https://cache.example.test https://mirror.example.test\n"
+              text;
+            assert lib.hasInfix "extra-trusted-public-keys = cache.example.test-1:AAA=\n" text;
+            assert lib.hasInfix "connect-timeout = 10\n" text;
+            assert lib.hasInfix "# Managed by nixcache systemManagerModules.nixCache.\n" text;
+            pkgs.runCommand "nix-cache-eval" { } ''
+              cp ${pkgs.writeText "nix-custom.conf" text} nix-custom.conf
+              grep -Fxq 'extra-experimental-features = nix-command flakes' nix-custom.conf
+              grep -Fxq 'extra-substituters = https://cache.example.test https://mirror.example.test' nix-custom.conf
+              grep -Fxq 'connect-timeout = 10' nix-custom.conf
+              touch $out
+            '';
+          # Offline check of systemManagerModules.pacmanCache with nixpkgs.lib.evalModules.
+          pacman-cache-eval =
+            let
+              lib = nixpkgs.lib;
+              stub = {
+                options.environment.etc = lib.mkOption {
+                  type = lib.types.attrsOf (
+                    lib.types.submodule {
+                      options.text = lib.mkOption {
+                        type = lib.types.nullOr lib.types.str;
+                        default = null;
+                      };
+                      options.replaceExisting = lib.mkOption {
+                        type = lib.types.bool;
+                        default = false;
+                      };
+                    }
+                  );
+                  default = { };
+                };
+                options.systemd.maskedUnits = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [ ];
+                };
+                options.assertions = lib.mkOption {
+                  type = lib.types.listOf (
+                    lib.types.submodule {
+                      options.assertion = lib.mkOption { type = lib.types.bool; };
+                      options.message = lib.mkOption { type = lib.types.str; };
+                    }
+                  );
+                  default = [ ];
+                };
+              };
+              evalMod =
+                extra:
+                lib.evalModules {
+                  modules = [
+                    stub
+                    self.systemManagerModules.pacmanCache
+                    extra
+                  ];
+                };
+              mirrorlists = {
+                mirrorlist = {
+                  proxyTail = "/$repo/os/$arch";
+                  fallbackUrl = "https://geo.mirror.example.test/$repo/os/$arch";
+                  comment = "# Arch mirrorlist via caching proxy";
+                };
+                cachyos-mirrorlist = {
+                  proxyTail = "/cachyos/$repo/$arch/$pkgver";
+                  fallbackUrl = "https://mirror.example.test/cachyos/$repo/$arch/$pkgver";
+                };
+              };
+              disabled = evalMod { };
+              enabled = evalMod {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "http://arch.cache.example.test";
+                  inherit mirrorlists;
+                  dropLocalCache = true;
+                  maskTimers = [ "cachyos-rate-mirrors.timer" ];
+                };
+              };
+              noDrop = evalMod {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "http://arch.cache.example.test";
+                  inherit mirrorlists;
+                  dropLocalCache = false;
+                  maskTimers = [ ];
+                };
+              };
+              defaultEval = lib.evalModules {
+                modules = [
+                  stub
+                  self.systemManagerModules.default
+                ];
+              };
+              etc = enabled.config.environment.etc;
+              expectedMirrorlist = ''
+                # Arch mirrorlist via caching proxy
+                Server = http://arch.cache.example.test/$repo/os/$arch
+                Server = https://geo.mirror.example.test/$repo/os/$arch
+              '';
+              expectedCachyos = ''
+                Server = http://arch.cache.example.test/cachyos/$repo/$arch/$pkgver
+                Server = https://mirror.example.test/cachyos/$repo/$arch/$pkgver
+              '';
+            in
+            assert !(disabled.config.environment.etc ? "pacman.d/mirrorlist");
+            assert !(disabled.config.environment.etc ? "pacman.d/cachyos-mirrorlist");
+            assert !(disabled.config.environment.etc ? "pacman.d/hooks/90-paccache.hook");
+            assert etc."pacman.d/mirrorlist".text == expectedMirrorlist;
+            assert etc."pacman.d/cachyos-mirrorlist".text == expectedCachyos;
+            assert etc."pacman.d/mirrorlist".replaceExisting == true;
+            assert etc."pacman.d/cachyos-mirrorlist".replaceExisting == true;
+            assert lib.hasInfix "Exec = /usr/bin/paccache -rk0" etc."pacman.d/hooks/90-paccache.hook".text;
+            assert etc."pacman.d/hooks/90-paccache.hook".replaceExisting == true;
+            assert enabled.config.systemd.maskedUnits == [ "cachyos-rate-mirrors.timer" ];
+            assert !(noDrop.config.environment.etc ? "pacman.d/hooks/90-paccache.hook");
+            assert noDrop.config.systemd.maskedUnits == [ ];
+            assert !(defaultEval.config.environment.etc ? "nix/nix.custom.conf");
+            assert !(defaultEval.config.environment.etc ? "pacman.d/mirrorlist");
+            assert !(defaultEval.config.environment.etc ? "kache/config.toml");
+            pkgs.runCommand "pacman-cache-eval" { } ''
+              cp ${pkgs.writeText "mirrorlist" etc."pacman.d/mirrorlist".text} mirrorlist
+              cp ${pkgs.writeText "cachyos-mirrorlist" etc."pacman.d/cachyos-mirrorlist".text} cachyos-mirrorlist
+              cp ${pkgs.writeText "90-paccache.hook" etc."pacman.d/hooks/90-paccache.hook".text} 90-paccache.hook
+              grep -Fq 'Server = http://arch.cache.example.test/$repo/os/$arch' mirrorlist
+              grep -Fq 'Exec = /usr/bin/paccache -rk0' 90-paccache.hook
+              [ "$(grep -n 'arch.cache.example.test' mirrorlist | head -n 1 | cut -d: -f1)" -lt "$(grep -n 'geo.mirror.example.test' mirrorlist | head -n 1 | cut -d: -f1)" ]
               touch $out
             '';
           # Offline check of lib.mkCacheFront (full and minimal variants, text assertions, and nginx -t).
