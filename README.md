@@ -36,7 +36,8 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `overlays.default` | Exposes `sccache-corbet` and `kache-toolchain-reset` on all supported systems, plus `ccch`, `kache`, `celler`, `cellertools`, `kache-corbet`, and `wasm-pack-seed` on `x86_64-linux`. |
 | `nixosModules.edge` | `nixcache.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `nixcache.sweep`: the store sweeper, a oneshot service on a timer. |
-| `nixosModules.default` | Both of the above. |
+| `nixosModules.celler` | `nixcache.celler`: Celler Nix binary cache server, optional SQLite WAL pragma, looping GC timer, and `cellertools bootstrap` reconciler. Opt-in (`enable = true`). |
+| `nixosModules.default` | All three of the above (`celler` defaults to disabled). |
 | `systemManagerModules.kacheHostPolicy` | `nixcache.kacheHostPolicy`: writes kache's host layer (`/etc/kache/config.toml`). Opt-in (`enable = true`). |
 | `systemManagerModules.default` | `kacheHostPolicy`. |
 | `lib.mkDownloadProxy` | Builtins-only builder returning `env`, `toolEnv`, `fetchEnv`, `fetchEnvSh`, `cargoSource`, and `cargoHomeConfig`. |
@@ -55,6 +56,7 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 | `checks.x86_64-linux.wasm-pack-seed` | Offline test of the packaged `wasm-pack-seed` wrapper. |
 | `checks.x86_64-linux.kache-wrappers` | Offline test of the packaged `kache-corbet` and `kache-toolchain-reset` wrappers. |
 | `checks.x86_64-linux.module-eval` | Evaluation of the example configuration with the default module. |
+| `checks.x86_64-linux.celler-module-eval` | Offline evaluation and checks of `nixosModules.celler` (disabled and enabled with GC and bootstrap). |
 | `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
 | `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
 | `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
@@ -200,6 +202,63 @@ covers the directory of `metrics_file` when that setting is present.
 The value of `settings` is passed to ccch unchanged (with `edge_id = "sweep"`); the meaning of the
 individual keys is defined by ccch's own configuration format.
 
+## Options: `nixcache.celler`
+
+Import `nixcache.nixosModules.celler` (or `nixcache.nixosModules.default`) and set
+`nixcache.celler.enable = true;` to run `cellerd` as `celler.service` with configuration rendered
+to `/etc/celler/server.toml`, a dedicated system user/group, tmpfiles-managed directories (mode
+`0750`), and systemd hardening (`NoNewPrivileges`, `PrivateTmp`, `ProtectHome`,
+`ProtectSystem = "strict"`).
+
+### Server options (`nixcache.celler.*`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.celler.enable` | boolean | `false` | Enable the Celler Nix binary cache server. |
+| `nixcache.celler.package` | package | `nixcache.packages.${system}.celler` | Package providing `cellerd`. |
+| `nixcache.celler.user` | string | `"celler"` | System user for `celler.service` and `celler-gc.service`. |
+| `nixcache.celler.group` | string | `"celler"` | System group for `celler.service` and `celler-gc.service`. |
+| `nixcache.celler.dataDir` | string | `"/var/lib/celler"` | Base directory for storage and optional SQLite metadata. |
+| `nixcache.celler.storageDir` | string | `"${dataDir}/storage"` | Directory for Celler chunk/object storage. |
+| `nixcache.celler.dbDir` | string | `"${dataDir}/db"` | Directory for Celler SQLite database files. |
+| `nixcache.celler.settings` | TOML value (attribute set) | `{ }` | Freeform `server.toml` settings (`listen`, `api-endpoint`, `database`, `storage`, `jwt`, `chunking`, `compression`, `garbage-collection`, etc.). |
+| `nixcache.celler.configFile` | path | Generated `celler-server.toml` | Read-only. The rendered configuration file. |
+| `nixcache.celler.sqliteWal` | boolean | `false` | Run `sqlite3 ${dbDir}/server.db 'PRAGMA journal_mode=WAL;'` in `ExecStartPre`. |
+| `nixcache.celler.extraExecStartPre` | list of strings | `[ ]` | Extra `ExecStartPre` commands prepended before the SQLite WAL pragma. |
+| `nixcache.celler.requiresMountsFor` | list of strings | `[ ]` | `unitConfig.RequiresMountsFor` entries for `celler.service`. |
+| `nixcache.celler.serviceConfig` | attribute set | `{ }` | Extra systemd `[Service]` settings merged over the module defaults. |
+
+### Garbage collection options (`nixcache.celler.gc.*`)
+
+When enabled, defines `celler-gc.service` (oneshot, looping `cellerd -f /etc/celler/server.toml --mode garbage-collector-once` until fewer than `chunkBatchLimit` orphan chunks are freed or `maxPasses` is reached) and `celler-gc.timer`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.celler.gc.enable` | boolean | `false` | Enable periodic looping Celler garbage collection. |
+| `nixcache.celler.gc.onCalendar` | string | `"daily"` | systemd `OnCalendar` schedule for `celler-gc.timer`. |
+| `nixcache.celler.gc.randomizedDelaySec` | string | `"1m"` | `RandomizedDelaySec` for `celler-gc.timer`. |
+| `nixcache.celler.gc.maxPasses` | positive integer | `20` | Maximum GC passes per run. |
+| `nixcache.celler.gc.chunkBatchLimit` | positive integer | `65535` | Orphan chunk batch limit per pass. |
+| `nixcache.celler.gc.readWritePaths` | list of strings | `[ dataDir ]` | `ReadWritePaths` granted to `celler-gc.service`. |
+
+### Bootstrap reconciler options (`nixcache.celler.bootstrap.*`)
+
+When enabled, defines `celler-bootstrap.service` (oneshot, `DynamicUser`, `wantedBy = [ "celler.service" ]`, loading `adminTokenFile` via `LoadCredential` as `admin-token`) and `celler-bootstrap.timer`.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixcache.celler.bootstrap.enable` | boolean | `false` | Enable periodic `cellertools bootstrap` cache declaration reconciliation. |
+| `nixcache.celler.bootstrap.package` | package | `nixcache.packages.${system}.cellertools` | Package providing `cellertools`. |
+| `nixcache.celler.bootstrap.url` | string | `"http://127.0.0.1:8080"` | Base URL of the Celler server API. |
+| `nixcache.celler.bootstrap.cachesFile` | null or path | `null` | Path to cache declarations (`--caches`); required when enabled. |
+| `nixcache.celler.bootstrap.instance` | string | `""` | Instance name (`--instance`); required non-empty when enabled. |
+| `nixcache.celler.bootstrap.waitSeconds` | positive integer | `90` | Seconds to wait for the server (`--wait`). |
+| `nixcache.celler.bootstrap.adminTokenFile` | null or path | `null` | Host path to the admin token loaded via `LoadCredential`; required when enabled. |
+| `nixcache.celler.bootstrap.after` | list of strings | `[ ]` | Extra systemd `after` units for `celler-bootstrap.service`. |
+| `nixcache.celler.bootstrap.requires` | list of strings | `[ ]` | Extra systemd `requires` units for `celler-bootstrap.service`. |
+| `nixcache.celler.bootstrap.timer.onActiveSec` | string | `"5min"` | `OnActiveSec` for `celler-bootstrap.timer`. |
+| `nixcache.celler.bootstrap.timer.onUnitInactiveSec` | string | `"1d"` | `OnUnitInactiveSec` for `celler-bootstrap.timer`. |
+
 ## Options: `nixcache.kacheHostPolicy` (system-manager)
 
 Import `nixcache.systemManagerModules.kacheHostPolicy` (or `nixcache.systemManagerModules.default`) and set `nixcache.kacheHostPolicy.enable = true;` to write kache's host layer at `/etc/kache/config.toml`.
@@ -251,6 +310,10 @@ flake input.
   example configuration and a minimal tmpfs root, and writes the `ExecStart` of `ccch-site` and
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.
+- `checks.x86_64-linux.celler-module-eval` evaluates `nixosModules.celler` both disabled and
+  enabled (with SQLite WAL, GC, and bootstrap), validates the generated TOML with `python3`
+  `tomllib`, inspects `ExecStart`/`ExecStartPre`/`LoadCredential`/`wantedBy`, and checks the
+  generated `celler-gc` script with `bash -n`.
 - `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`,
   `checks.<system>.kache-host-policy-eval`, and `checks.<system>.cache-front-eval` verify the
   `lib.*` helpers and `systemManagerModules.kacheHostPolicy` offline (including `kache config list`

@@ -97,13 +97,16 @@
 
       # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
       # `nixcache.sweep`: the store sweeper (one per store, a timer).
+      # `nixcache.celler`: Celler Nix binary cache server, looping GC, and bootstrap reconciler.
       nixosModules = {
         edge = import ./modules/edge.nix self;
         sweep = import ./modules/sweep.nix self;
+        celler = import ./modules/celler.nix self;
         default = {
           imports = [
             self.nixosModules.edge
             self.nixosModules.sweep
+            self.nixosModules.celler
           ];
         };
       };
@@ -757,6 +760,118 @@
               echo ${svc."ccch-sweep".serviceConfig.ExecStart} >> $out
               echo ${eval.config.systemd.timers."ccch-sweep".timerConfig.OnCalendar} >> $out
             '';
+            # Offline evaluation check of nixosModules.celler (disabled and enabled with GC and bootstrap).
+            celler-module-eval =
+              let
+                mkCellerEval =
+                  extra:
+                  nixpkgs.lib.nixosSystem {
+                    inherit (pkgs.stdenv.hostPlatform) system;
+                    modules = [
+                      self.nixosModules.celler
+                      {
+                        boot.loader.grub.enable = false;
+                        fileSystems."/" = {
+                          device = "none";
+                          fsType = "tmpfs";
+                        };
+                        system.stateVersion = "26.05";
+                      }
+                      extra
+                    ];
+                  };
+                disabled = mkCellerEval { };
+                enabled = mkCellerEval {
+                  nixcache.celler = {
+                    enable = true;
+                    sqliteWal = true;
+                    requiresMountsFor = [ "/var/lib/celler" ];
+                    settings = {
+                      listen = "[::]:8080";
+                      api-endpoint = "http://127.0.0.1:8080/";
+                      database = {
+                        type = "sqlite";
+                        url = "sqlite:///var/lib/celler/db/server.db?mode=rwc";
+                      };
+                      storage = {
+                        type = "local";
+                        path = "/var/lib/celler/storage";
+                      };
+                      jwt = {
+                        rs256-public-key-file = "/etc/celler/jwt-public.pem";
+                      };
+                      compression = {
+                        type = "zstd";
+                        level = 3;
+                      };
+                    };
+                    gc.enable = true;
+                    bootstrap = {
+                      enable = true;
+                      cachesFile = pkgs.writeText "caches.json" "[]";
+                      instance = "example";
+                      adminTokenFile = "/run/secrets/celler-admin";
+                    };
+                  };
+                };
+                esvc = enabled.config.systemd.services;
+                etim = enabled.config.systemd.timers;
+                cellerCfgFile = enabled.config.nixcache.celler.configFile;
+                gcExec = esvc.celler-gc.serviceConfig.ExecStart;
+                cellerExec = esvc.celler.serviceConfig.ExecStart;
+                cellerExecPre = nixpkgs.lib.concatStringsSep "\n" esvc.celler.serviceConfig.ExecStartPre;
+                bootstrapExec = esvc.celler-bootstrap.serviceConfig.ExecStart;
+              in
+              assert !(disabled.config.systemd.services ? celler);
+              assert !(disabled.config.systemd.services ? celler-gc);
+              assert !(disabled.config.systemd.services ? celler-bootstrap);
+              assert !(disabled.config.environment.etc ? "celler/server.toml");
+              assert builtins.all (a: a.assertion) enabled.config.assertions;
+              assert esvc ? celler;
+              assert esvc ? celler-gc;
+              assert esvc ? celler-bootstrap;
+              assert etim ? celler-gc;
+              assert etim ? celler-bootstrap;
+              assert enabled.config.environment.etc ? "celler/server.toml";
+              assert esvc.celler-bootstrap.wantedBy == [ "celler.service" ];
+              assert builtins.elem "admin-token:/run/secrets/celler-admin"
+                esvc.celler-bootstrap.serviceConfig.LoadCredential;
+              assert esvc.celler.unitConfig.RequiresMountsFor == [ "/var/lib/celler" ];
+              pkgs.runCommand "nixcache-celler-module-eval"
+                {
+                  nativeBuildInputs = with pkgs; [
+                    bash
+                    gnugrep
+                    python3
+                  ];
+                }
+                ''
+                  set -euo pipefail
+                  python3 - ${cellerCfgFile} <<'EOF'
+                  import sys, tomllib
+
+                  with open(sys.argv[1], "rb") as f:
+                      cfg = tomllib.load(f)
+                  assert cfg["listen"] == "[::]:8080", cfg
+                  assert cfg["api-endpoint"] == "http://127.0.0.1:8080/", cfg
+                  assert cfg["database"]["type"] == "sqlite", cfg
+                  assert cfg["database"]["url"] == "sqlite:///var/lib/celler/db/server.db?mode=rwc", cfg
+                  assert cfg["storage"]["type"] == "local", cfg
+                  assert cfg["storage"]["path"] == "/var/lib/celler/storage", cfg
+                  assert cfg["jwt"]["rs256-public-key-file"] == "/etc/celler/jwt-public.pem", cfg
+                  assert cfg["compression"]["type"] == "zstd", cfg
+                  assert cfg["compression"]["level"] == 3, cfg
+                  EOF
+
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg cellerExec} | grep -Fq '/bin/cellerd -f '
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg cellerExecPre} | grep -Fq 'PRAGMA journal_mode=WAL;'
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq ' bootstrap '
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq -- '--token-file %d/admin-token'
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq -- '--instance'
+                  printf '%s\n' ${nixpkgs.lib.escapeShellArg bootstrapExec} | grep -Fq -- '--wait 90'
+                  bash -n ${gcExec}
+                  touch $out
+                '';
             # Offline check of the ccch OCI image: default name/tag, `.override` support,
             # `ccch --version`, and built archive inspection. No network.
             ccch-image =
