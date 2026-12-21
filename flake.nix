@@ -503,6 +503,8 @@
           pacman-cache-eval =
             let
               lib = nixpkgs.lib;
+              # The minimal schema: only environment.etc, like a system-manager
+              # caller that declares neither `systemd.maskedUnits` nor `assertions`.
               stub = {
                 options.environment.etc = lib.mkOption {
                   type = lib.types.attrsOf (
@@ -519,6 +521,10 @@
                   );
                   default = { };
                 };
+              };
+              # The full schema adds the two options system-manager declares.
+              fullStub = {
+                imports = [ stub ];
                 options.systemd.maskedUnits = lib.mkOption {
                   type = lib.types.listOf lib.types.str;
                   default = [ ];
@@ -533,15 +539,24 @@
                   default = [ ];
                 };
               };
-              evalMod =
-                extra:
+              evalWith =
+                schema: extra:
                 lib.evalModules {
                   modules = [
-                    stub
+                    schema
                     self.systemManagerModules.pacmanCache
                     extra
                   ];
                 };
+              evalMod = evalWith fullStub;
+              # Fails (throws) exactly when an assertion is false.
+              assertsOn =
+                extra:
+                builtins.tryEval (
+                  lib.asserts.assertMsg
+                    (builtins.all (a: a.assertion) (evalMod extra).config.assertions)
+                    (lib.concatMapStringsSep "; " (a: a.message) (evalMod extra).config.assertions)
+                );
               mirrorlists = {
                 mirrorlist = {
                   proxyTail = "/$repo/os/$arch";
@@ -554,6 +569,7 @@
                 };
               };
               disabled = evalMod { };
+              disabledMinimal = evalWith stub { };
               enabled = evalMod {
                 nixcache.pacmanCache = {
                   enable = true;
@@ -563,7 +579,8 @@
                   maskTimers = [ "cachyos-rate-mirrors.timer" ];
                 };
               };
-              noDrop = evalMod {
+              # Enabled with nothing masked evaluates on the minimal schema.
+              noDrop = evalWith stub {
                 nixcache.pacmanCache = {
                   enable = true;
                   proxyUrl = "http://arch.cache.example.test";
@@ -573,6 +590,12 @@
                 };
               };
               defaultEval = lib.evalModules {
+                modules = [
+                  fullStub
+                  self.systemManagerModules.default
+                ];
+              };
+              defaultMinimalEval = lib.evalModules {
                 modules = [
                   stub
                   self.systemManagerModules.default
@@ -600,7 +623,40 @@
             assert etc."pacman.d/hooks/90-paccache.hook".replaceExisting == true;
             assert enabled.config.systemd.maskedUnits == [ "cachyos-rate-mirrors.timer" ];
             assert !(noDrop.config.environment.etc ? "pacman.d/hooks/90-paccache.hook");
-            assert noDrop.config.systemd.maskedUnits == [ ];
+            # Minimal schema (no systemd.maskedUnits, no assertions): disabled and
+            # enabled-with-nothing-masked both evaluate; nothing is masked.
+            assert !(disabledMinimal.config ? systemd);
+            assert !(noDrop.config ? systemd);
+            assert !(defaultMinimalEval.config.environment.etc ? "pacman.d/mirrorlist");
+            # maskTimers on a schema without systemd.maskedUnits fails loudly.
+            assert
+              !(builtins.tryEval (evalWith stub {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "http://arch.cache.example.test";
+                  maskTimers = [ "cachyos-rate-mirrors.timer" ];
+                };
+              }).config.environment.etc."pacman.d/pacman-cache-masked-units".text).success;
+            # proxyUrl = "" is rejected when enabled, with or without `assertions`.
+            assert !(assertsOn {
+              nixcache.pacmanCache = {
+                enable = true;
+                proxyUrl = "";
+              };
+            }).success;
+            assert
+              !(builtins.tryEval (evalWith stub {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "";
+                };
+              }).config.environment.etc."pacman.d/pacman-cache-proxy-url".text).success;
+            assert (assertsOn {
+              nixcache.pacmanCache = {
+                enable = true;
+                proxyUrl = "http://arch.cache.example.test";
+              };
+            }).success;
             assert !(defaultEval.config.environment.etc ? "nix/nix.custom.conf");
             assert !(defaultEval.config.environment.etc ? "pacman.d/mirrorlist");
             assert !(defaultEval.config.environment.etc ? "kache/config.toml");
@@ -1074,6 +1130,18 @@
               assert !(disabled.config.systemd.services ? celler-bootstrap);
               assert !(disabled.config.environment.etc ? "celler/server.toml");
               assert builtins.all (a: a.assertion) enabled.config.assertions;
+              # bootstrap.enable without cachesFile/adminTokenFile/instance fails its assertions.
+              assert
+                !(builtins.tryEval (
+                  nixpkgs.lib.asserts.assertMsg
+                    (builtins.all (a: a.assertion) (mkCellerEval {
+                      nixcache.celler = {
+                        enable = true;
+                        bootstrap.enable = true;
+                      };
+                    }).config.assertions)
+                    "bootstrap assertions"
+                )).success;
               assert esvc ? celler;
               assert esvc ? celler-gc;
               assert esvc ? celler-bootstrap;
