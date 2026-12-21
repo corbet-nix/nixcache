@@ -635,7 +635,8 @@
             assert !(disabledMinimal.config ? systemd);
             assert !(noDrop.config ? systemd);
             assert !(defaultMinimalEval.config.environment.etc ? "pacman.d/mirrorlist");
-            # maskTimers on a schema without systemd.maskedUnits fails loudly.
+            # maskTimers on a schema without systemd.maskedUnits fails loudly:
+            # reading environment.etc at all throws, not only a synthetic entry.
             assert
               !(builtins.tryEval (evalWith stub {
                 nixcache.pacmanCache = {
@@ -643,7 +644,32 @@
                   proxyUrl = "http://arch.cache.example.test";
                   maskTimers = [ "cachyos-rate-mirrors.timer" ];
                 };
-              }).config.environment.etc."pacman.d/pacman-cache-masked-units".text).success;
+              }).config.environment.etc).success;
+            # proxyUrl = "" is rejected when enabled even with no mirrorlists
+            # (its default), where the only entry is the local-cache hook.
+            assert
+              !(builtins.tryEval (evalWith stub {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "";
+                };
+              }).config.environment.etc).success;
+            assert
+              !(assertsOn {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "";
+                };
+              }).success;
+            # ... and with proxyUrl unset (its str option has no default, so the
+            # caller must still supply something valid when enabled).
+            assert
+              (assertsOn {
+                nixcache.pacmanCache = {
+                  enable = true;
+                  proxyUrl = "http://arch.cache.example.test";
+                };
+              }).success;
             # A disabled module masks nothing, even with maskTimers set.
             assert (evalMod {
               nixcache.pacmanCache = {

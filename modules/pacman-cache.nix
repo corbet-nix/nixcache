@@ -81,56 +81,53 @@ in
     }))
 
     (lib.mkIf cfg.enable {
-      environment.etc = lib.mkMerge [
-        (lib.mapAttrs' (
-          name: m:
-          lib.nameValuePair "pacman.d/${name}" {
-            replaceExisting = true;
-            # Never write a mirrorlist line with an empty proxy base: reading
-            # the mirrorlist itself fails rather than emitting a broken
-            # `Server =` line.
-            text =
-              if cfg.proxyUrl == "" then
-                throw "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled."
-              else
-                lib.optionalString (m.comment != "") "${m.comment}\n"
-                + "Server = ${cfg.proxyUrl}${m.proxyTail}\n"
-                + "Server = ${m.fallbackUrl}\n";
-          }
-        ) cfg.mirrorlists)
-        (lib.mkIf cfg.dropLocalCache {
-          "pacman.d/hooks/90-paccache.hook" = {
-            replaceExisting = true;
-            text = ''
-              [Trigger]
-              Operation = Install
-              Operation = Upgrade
-              Type = Package
-              Target = *
+      # Reading anything under environment.etc fails when the configuration is
+      # unusable, whichever entries it happens to contain: an empty proxyUrl
+      # would otherwise write a broken `Server =` line (or, with no
+      # mirrorlists, silently emit only the local-cache hook), and masking
+      # timers on a schema without systemd.maskedUnits would silently do
+      # nothing.
+      environment.etc = lib.throwIf (cfg.proxyUrl == "")
+        "nixcache.pacmanCache.proxyUrl must be non-empty when nixcache.pacmanCache is enabled."
+        (lib.throwIf (cfg.maskTimers != [ ] && !hasMaskedUnits)
+          "nixcache.pacmanCache.maskTimers is set but this system-manager schema has no systemd.maskedUnits option."
+          (lib.mkMerge [
+            (lib.mapAttrs' (
+              name: m:
+              lib.nameValuePair "pacman.d/${name}" {
+                replaceExisting = true;
+                text =
+                  lib.optionalString (m.comment != "") "${m.comment}\n"
+                  + "Server = ${cfg.proxyUrl}${m.proxyTail}\n"
+                  + "Server = ${m.fallbackUrl}\n";
+              }
+            ) cfg.mirrorlists)
+            (lib.mkIf cfg.dropLocalCache {
+              "pacman.d/hooks/90-paccache.hook" = {
+                replaceExisting = true;
+                text = ''
+                  [Trigger]
+                  Operation = Install
+                  Operation = Upgrade
+                  Type = Package
+                  Target = *
 
-              [Action]
-              Description = Dropping downloaded packages kept by the pacman cache proxy
-              When = PostTransaction
-              Exec = /usr/bin/paccache -rk0
-            '';
-          };
-        })
-      ];
+                  [Action]
+                  Description = Dropping downloaded packages kept by the pacman cache proxy
+                  When = PostTransaction
+                  Exec = /usr/bin/paccache -rk0
+                '';
+              };
+            })
+          ]));
     })
 
     # Only emit `systemd.maskedUnits` into a schema that declares it, and only
     # while the module is enabled (maskTimers on a disabled module does
     # nothing). A caller without the option is fine when nothing is masked;
-    # masking timers there would silently do nothing, so it fails instead.
+    # masking timers there fails through environment.etc above.
     (lib.optionalAttrs hasMaskedUnits (
       lib.mkIf (cfg.enable && cfg.maskTimers != [ ]) { systemd.maskedUnits = cfg.maskTimers; }
     ))
-
-    # Masking on a schema without systemd.maskedUnits would silently do
-    # nothing, so it fails instead (only when config is forced).
-    (lib.mkIf (cfg.enable && cfg.maskTimers != [ ] && !hasMaskedUnits) {
-      environment.etc."pacman.d/pacman-cache-masked-units".text =
-        throw "nixcache.pacmanCache.maskTimers is set but this system-manager schema has no systemd.maskedUnits option.";
-    })
   ];
 }
