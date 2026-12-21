@@ -41,19 +41,31 @@
           sccache-corbet = pkgs.callPackage ./packages/sccache-corbet.nix {
             src = "${ccch-src}/contrib/sccache/sccache-corbet";
           };
+          kache-toolchain-reset = pkgs.callPackage ./packages/kache-toolchain-reset.nix {
+            src = "${ccch-src}/contrib/kache/kache-toolchain-reset";
+          };
           default = ccch;
         }
         # kache (the third-party compiler cache, with our patches) is released by corbet-infra/ccch; celler (the Nix cache server, unpatched) and
         # cellertools (our cache tools) by corbet-forge/cido. All are released for x86_64 Linux only: packages/kache.nix, packages/celler.nix and
         # packages/cellertools.nix fetch the released programs by version and checksum and compile nothing.
-        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
-          kache = pkgs.callPackage ./packages/kache.nix { };
-          celler = pkgs.callPackage ./packages/celler.nix { };
-          cellertools = pkgs.callPackage ./packages/cellertools.nix { };
-          wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
-            src = "${ccch-src}/contrib/wasm-pack-seed";
-          };
-        }
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
+          let
+            kache = pkgs.callPackage ./packages/kache.nix { };
+          in
+          {
+            inherit kache;
+            kache-corbet = pkgs.callPackage ./packages/kache-corbet.nix {
+              inherit kache;
+              src = "${ccch-src}/contrib/kache/kache-corbet";
+            };
+            celler = pkgs.callPackage ./packages/celler.nix { };
+            cellertools = pkgs.callPackage ./packages/cellertools.nix { };
+            wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
+              src = "${ccch-src}/contrib/wasm-pack-seed";
+            };
+          }
+        )
       );
 
       # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
@@ -167,6 +179,33 @@
                 [ -z "$(find "$TMPDIR/cache-real" -mindepth 1 ! -name '.seed.lock' -print -quit)" ]
 
                 grep -Fq 'https://mirror.example' ${overridden}/bin/wasm-pack
+                touch $out
+              '';
+          # Offline test of the packaged kache-corbet and kache-toolchain-reset wrappers
+          # against their upstream test suite. No network.
+          kache-wrappers =
+            pkgs.runCommand "kache-wrappers-test"
+              {
+                nativeBuildInputs = with pkgs; [
+                  bash
+                  coreutils
+                  diffutils
+                  findutils
+                  gnugrep
+                  gnused
+                ];
+              }
+              ''
+                export HOME=$TMPDIR
+                mkdir work
+                cp ${self.packages.x86_64-linux.kache-corbet}/bin/kache-corbet work/kache-corbet
+                cp ${self.packages.x86_64-linux.kache-toolchain-reset}/bin/kache-toolchain-reset work/kache-toolchain-reset
+                cp ${ccch-src}/contrib/kache/kache-wrappers.test.sh work/kache-wrappers.test.sh
+                chmod -R u+w work
+                sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|g" work/kache-wrappers.test.sh
+                grep -Fq "${self.packages.x86_64-linux.kache}/bin/kache" work/kache-corbet
+                ! grep -q '^export PATH=' work/kache-corbet
+                bash work/kache-wrappers.test.sh
                 touch $out
               '';
         }
