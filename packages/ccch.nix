@@ -1,42 +1,42 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# packages/ccch.nix — the cache edge (`ccch`), built from the crate's forge git source with
-# `rustPlatform.buildRustPackage` over the committed Cargo.lock (no hand-kept cargoHash).
+# packages/ccch.nix — the cache edge (`ccch`), as released by corbet-infra/ccch (product `ccch`,
+# tag `ccch-v<version>`). The static x86_64 Linux binary is fetched by version and checksum;
+# nothing is compiled here. To move to a new release: set `version` and take the hash from the
+# release's SHA256SUMS (`nix hash convert --hash-algo sha256 --to sri <hex>`).
 {
   lib,
-  rustPlatform,
-  src,
-  rev ? "unknown",
+  stdenvNoCC,
+  fetchurl,
 }:
 let
-  # The repository holds three products (the edge, the kache and celler releases) and their scripts, workflows and docs. Only the files
-  # cargo reads belong to this package: a change anywhere else (a release script, the README, a workflow) is the same derivation.
-  edgeSrc = lib.sources.cleanSourceWith {
-    inherit src;
-    name = "ccch-source";
-    filter =
-      path: _type:
-      let
-        rel = lib.removePrefix "${toString src}/" (toString path);
-      in
-      rel == "Cargo.toml" || rel == "Cargo.lock" || rel == "src" || lib.hasPrefix "src/" rel;
+  version = "0.1.0";
+  target = "x86_64-unknown-linux-musl";
+  program = fetchurl {
+    url = "https://git.corbet.ch/corbet-infra/ccch/releases/download/ccch-v${version}/ccch-v${version}-${target}";
+    hash = "sha256-+HFCeVEikZbXmsv/JROAoqR1DACeQEKQnnE23RTi/XI=";
   };
-  manifest = lib.importTOML "${edgeSrc}/Cargo.toml";
 in
-rustPlatform.buildRustPackage {
+stdenvNoCC.mkDerivation {
   pname = "ccch";
-  inherit (manifest.package) version;
-  src = edgeSrc;
+  inherit version;
 
-  cargoLock.lockFile = "${edgeSrc}/Cargo.lock";
+  dontUnpack = true;
+  dontBuild = true;
+  # Static program: nothing to patch, and stripping would change the released bytes.
+  dontFixup = true;
 
-  # The source commit, for image tags (`<version>-<rev>`).
-  passthru = { inherit rev; };
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 ${program} $out/bin/ccch
+    runHook postInstall
+  '';
 
   meta = {
-    description = manifest.package.description;
+    description = "The cache edge: hot copies of one S3 object store, one eviction play for every cache level (released program)";
     homepage = "https://git.corbet.ch/corbet-infra/ccch";
     license = with lib.licenses; [ lgpl3Only ];
     mainProgram = "ccch";
-    platforms = lib.platforms.linux;
+    platforms = [ "x86_64-linux" ];
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };
 }

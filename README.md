@@ -1,9 +1,11 @@
 # nixcache — deploy ccch, the cache edge
 
 This repository packages and deploys [ccch](https://git.corbet.ch/corbet-infra/ccch), a cache edge
-that keeps hot objects on local disk in front of an S3 store. It builds the `ccch` binary from a
-pinned source revision, provides NixOS modules for running an edge and the store sweeper, and
-builds an OCI image of the edge. It also provides kache, the compiler cache that talks to the edge, as a fetched release.
+that keeps hot objects on local disk in front of an S3 store. It fetches published static
+`x86_64-linux` binary releases for `ccch`, `kache`, `celler`, and `cellertools` by version and
+checksum (nothing is compiled in this repository), packages the uncompiled shell wrappers from
+`ccch-src`, provides NixOS and system-manager modules, builds OCI images, and exposes
+`overlays.default`.
 
 ```
              clients (S3)                                   clients (S3)
@@ -20,13 +22,18 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 
 | Output | What |
 |---|---|
-| `packages.<system>.ccch` | The `ccch` binary, built from the `ccch-src` input with `rustPlatform.buildRustPackage` over the source tree's `Cargo.lock`. |
-| `packages.<system>.ccch-image` | An OCI image of the edge: entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>-<rev>`. `name` and `tag` can be overridden. |
+| `packages.x86_64-linux.ccch` | The released static `ccch` binary of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
+| `packages.x86_64-linux.ccch-image` | An OCI image of the edge (`x86_64-linux`): entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>`. `name` and `tag` can be overridden. |
+| `packages.<system>.sccache-corbet` | Shell wrapper `sccache-corbet` packaged from `ccch-src` (`contrib/sccache/sccache-corbet`). |
+| `packages.<system>.kache-toolchain-reset` | Shell wrapper `kache-toolchain-reset` packaged from `ccch-src` (`contrib/kache/kache-toolchain-reset`). |
 | `packages.x86_64-linux.kache` | [kache](https://github.com/kunobi-ninja/kache), the third-party compiler cache, with our patches: the released static programs `kache` and `kache-engine` of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
+| `packages.x86_64-linux.kache-corbet` | Shell wrapper `kache-corbet` packaged from `ccch-src` (`contrib/kache/kache-corbet`), wired to `packages.x86_64-linux.kache`. |
 | `packages.x86_64-linux.celler` | [celler](https://github.com/celler-cache/celler), the Nix binary cache server, unpatched: the released static programs `cellerd` and `celler` of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
 | `packages.x86_64-linux.celler-image` | An OCI image of the Celler server: entrypoint `cellerd`, user `65534:65534`, tag `<version>`. `name`, `tag` and `extraContents` can be overridden. |
 | `packages.x86_64-linux.cellertools` | `cellertools`, the tools that bootstrap, fill and mirror a Celler cache (`bootstrap`, `push`, `mirrorpush`, `fleetsync`, `fleetmirror`): the released static program of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
-| `packages.<system>.default` | `ccch`. |
+| `packages.x86_64-linux.wasm-pack-seed` | Shell wrapper `wasm-pack-seed` packaged from `ccch-src` (`contrib/wasm-pack-seed`). |
+| `packages.x86_64-linux.default` | `ccch`. |
+| `overlays.default` | Exposes `sccache-corbet` and `kache-toolchain-reset` on all supported systems, plus `ccch`, `kache`, `celler`, `cellertools`, `kache-corbet`, and `wasm-pack-seed` on `x86_64-linux`. |
 | `nixosModules.edge` | `nixcache.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
 | `nixosModules.sweep` | `nixcache.sweep`: the store sweeper, a oneshot service on a timer. |
 | `nixosModules.default` | Both of the above. |
@@ -37,12 +44,17 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `lib.mkCacheProfile` | Builtins-only view over a compile-cache profile (`p`, `toolchain`, `classNames`, `envFor`, `endpointFor`). |
 | `lib.mkKacheConfig` | Renders a class `kache-<class>.toml` file from a compile-cache profile, store volume size, and policy. |
 | `lib.mkCacheFront` | Parameterized nginx / Angie cache-front (`backend`, `front`, `srv`) and `prometheus-nginxlog-exporter` HCL generator. |
-| `checks.<system>.ccch` | The `ccch` package. |
+| `checks.<system>.overlay-eval` | Offline evaluation check of `overlays.default`. |
+| `checks.<system>.sccache-corbet` | Offline test of the packaged `sccache-corbet` wrapper. |
+| `checks.x86_64-linux.ccch` | The `ccch` package. |
+| `checks.x86_64-linux.ccch-image` | Offline check of `ccch-image` (default name/tag, `.override`, `ccch --version`, and OCI config). |
 | `checks.x86_64-linux.kache` | The `kache` package. |
 | `checks.x86_64-linux.celler` | The `celler` package. |
 | `checks.x86_64-linux.celler-image` | Offline check of `celler-image` (default name/tag, `.override`, and OCI config). |
 | `checks.x86_64-linux.cellertools` | The `cellertools` package. |
-| `checks.<system>.module-eval` | Evaluation of the example configuration with the default module. |
+| `checks.x86_64-linux.wasm-pack-seed` | Offline test of the packaged `wasm-pack-seed` wrapper. |
+| `checks.x86_64-linux.kache-wrappers` | Offline test of the packaged `kache-corbet` and `kache-toolchain-reset` wrappers. |
+| `checks.x86_64-linux.module-eval` | Evaluation of the example configuration with the default module. |
 | `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
 | `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
 | `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
@@ -51,7 +63,7 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 
 The old paths `services.ccch.edges` and `services.ccch.sweep` still work and warn (renamed to `nixcache.edges` and `nixcache.sweep`).
 
-Systems are `x86_64-linux` and `aarch64-linux`; `kache`, `celler` and `cellertools` are released for `x86_64-linux` only.
+Systems are `x86_64-linux` and `aarch64-linux`; `ccch`, `kache`, `celler`, `cellertools`, and outputs depending on them are `x86_64-linux` only.
 
 ## Usage
 
@@ -209,7 +221,7 @@ Import `nixcache.systemManagerModules.kacheHostPolicy` (or `nixcache.systemManag
 
 ## Kubernetes
 
-`packages.<system>.ccch-image` holds no secret and runs as uid/gid `65534`. Mount the configuration
+`packages.x86_64-linux.ccch-image` holds no secret and runs as uid/gid `65534`. Mount the configuration
 at `/etc/ccch/edge.toml`, mount key pairs as files referenced from it, and put `store_dir` and
 `spool_dir` on the node's local disk (a hostPath or a local volume). The image entrypoint is `ccch`
 and its default command is `serve --config /etc/ccch/edge.toml`; a container that needs another
@@ -221,7 +233,7 @@ subcommand overrides the command at run time, for example
 | Input | Source | Role |
 |---|---|---|
 | `nixpkgs` | `github:NixOS/nixpkgs/nixos-unstable` | Package set used for the build and the modules. |
-| `ccch-src` | `git+https://git.corbet.ch/corbet-infra/ccch.git`, `flake = false` | The ccch source tree; the package builds exactly this revision, and `nix flake update ccch-src` moves it. |
+| `ccch-src` | `git+https://git.corbet.ch/corbet-infra/ccch.git`, `flake = false` | Supplies only the uncompiled `contrib/` wrapper scripts (`sccache-corbet`, `kache-corbet`, `kache-toolchain-reset`, `wasm-pack-seed`) and their test suites. `ccch` itself is fetched as a published binary release. |
 
 The ccch source is the only non-nixpkgs input; no other `nix*` repository lists `nixcache` as a
 flake input.
@@ -230,8 +242,12 @@ flake input.
 
 `nix flake check` evaluates the `checks` outputs for both systems:
 
-- `checks.<system>.ccch` builds the `ccch` package.
-- `checks.<system>.module-eval` evaluates a NixOS system made of `nixosModules.default`, the
+- `checks.<system>.overlay-eval` evaluates `overlays.default` on each system.
+- `checks.<system>.sccache-corbet` tests the packaged `sccache-corbet` wrapper offline.
+- `checks.x86_64-linux.ccch` fetches the released `ccch` package.
+- `checks.x86_64-linux.ccch-image` checks `ccch-image` (default name/tag, `.override`, `ccch --version`, and OCI config) offline.
+- `checks.x86_64-linux.wasm-pack-seed` and `checks.x86_64-linux.kache-wrappers` test the remaining wrapper scripts offline.
+- `checks.x86_64-linux.module-eval` evaluates a NixOS system made of `nixosModules.default`, the
   example configuration and a minimal tmpfs root, and writes the `ExecStart` of `ccch-site` and
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.

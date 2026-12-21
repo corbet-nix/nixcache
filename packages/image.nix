@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # packages/image.nix — an OCI image of the edge. It holds no secret: the configuration and every key
-# pair arrive as mounted files. Runs as nobody; the store and spool directories are volumes. The tag names the
-# ccch commit (`<version>-<short rev>`), so two builds of different sources never share a tag.
+# pair arrive as mounted files. Runs as nobody; the store and spool directories are volumes.
+# `name` and `tag` can be overridden with `.override`.
 {
   dockerTools,
   cacert,
   ccch,
   name ? "ccch",
-  tag ? "${ccch.version}-${ccch.rev}",
+  tag ? ccch.version,
 }:
 dockerTools.buildLayeredImage {
   inherit name tag;
