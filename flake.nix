@@ -76,6 +76,7 @@
         mkKachePolicy = import ./lib/kache-policy.nix;
         mkCacheProfile = import ./lib/ci-cache-profile.nix;
         mkKacheConfig = import ./lib/kache-config.nix;
+        mkCacheFront = import ./lib/cache-front.nix;
       };
 
       # `nixcache.edges.<name>`: an edge (endpoint, uploader, play, read reports).
@@ -399,6 +400,319 @@
               grep -Fxq 'explain_miss = true' explain.toml
               touch $out
             '';
+          # Offline check of lib.mkCacheFront (full and minimal variants, text assertions, and nginx -t).
+          cache-front-eval =
+            let
+              devHot = {
+                backend = "dev-proxy";
+                hot = {
+                  a = true;
+                  b = true;
+                  srv = false;
+                };
+              };
+              cat = {
+                domain = "cache.example.test";
+                nodes = {
+                  a = "192.0.2.1";
+                  b = "192.0.2.2";
+                };
+                channel = {
+                  kind = "nix";
+                  path = "/deploy/stable.json";
+                  prefix = "/deploy/";
+                };
+                delivery = {
+                  front = "edge.rollout.example.test";
+                  canonical = "rollout.example.test";
+                };
+                kinds = {
+                  nix = {
+                    backend = "celler";
+                    followRedirect = true;
+                    writePaths = [ "/_api/" ];
+                    hot = {
+                      a = true;
+                      b = false;
+                      srv = false;
+                    };
+                  };
+                  sccache = {
+                    backend = "sccache";
+                    methods = [
+                      "GET"
+                      "HEAD"
+                      "PUT"
+                      "POST"
+                      "DELETE"
+                    ];
+                    maxBody = "512m";
+                    hot = {
+                      a = false;
+                      b = false;
+                      srv = false;
+                    };
+                  };
+                  oci = {
+                    backend = "zot";
+                    methods = [
+                      "GET"
+                      "HEAD"
+                      "PUT"
+                      "POST"
+                      "PATCH"
+                      "DELETE"
+                    ];
+                    maxBody = "0";
+                    unbuffered = true;
+                    hot = {
+                      a = false;
+                      b = false;
+                      srv = false;
+                    };
+                  };
+                  crates = devHot;
+                  rust = devHot;
+                  npm = devHot;
+                  pypi = devHot;
+                  go = devHot;
+                  typst = devHot;
+                  jsr = devHot;
+                  gh = devHot;
+                  crs = devHot // {
+                    cacheTtl = "365d";
+                  };
+                  tor = {
+                    backend = "dev-proxy";
+                    hot = {
+                      a = false;
+                      b = false;
+                      srv = false;
+                    };
+                  };
+                };
+              };
+              catMinimal = cat // {
+                kinds = cat.kinds // {
+                  nix = cat.kinds.nix // {
+                    followRedirect = false;
+                  };
+                };
+              };
+              rust = {
+                manifest = "channel-rust-stable.toml";
+                pinFiles = [
+                  "channel-rust-stable.toml"
+                  "channel-rust-stable.toml.sha256"
+                ];
+                nightlyManifest = "channel-rust-nightly.toml";
+                nightlyPinFile = "nightly-pin";
+                srvPinDir = "/var/lib/rust-pin/current";
+                frontPinDir = channelDir: "${channelDir}/pin";
+                srvNightlyPinDir = "/var/lib/rust-pin/nightly/current";
+                frontNightlyPinDir = channelDir: "${channelDir}/pin/nightly";
+              };
+              sysCa = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+              cf = self.lib.mkCacheFront {
+                lib = nixpkgs.lib;
+                inherit cat rust sysCa;
+                followGateway = "s3-gw.internal.example.test:5443";
+              };
+              cfMin = self.lib.mkCacheFront {
+                lib = nixpkgs.lib;
+                cat = catMinimal;
+                rust = null;
+                followGateway = null;
+                inherit sysCa;
+              };
+              cfBadFollow = self.lib.mkCacheFront {
+                lib = nixpkgs.lib;
+                inherit cat sysCa;
+                rust = null;
+                followGateway = null;
+              };
+              T = "@T@";
+              tls = {
+                cert = "${T}/c.crt";
+                key = "${T}/c.key";
+              };
+              be = nixpkgs.lib.genAttrs (nixpkgs.lib.attrNames cf.devKinds) (_: "192.0.2.20:5443") // {
+                nix = "192.0.2.21:5443";
+                sccache = "192.0.2.22:5443";
+                oci = {
+                  addr = "127.0.0.1:5000";
+                  name = "oci.internal.example.test";
+                };
+              };
+              confs = {
+                backend = cf.backend (
+                  {
+                    tree = "${T}/tree";
+                    cacheDir = "${T}/idx";
+                    resolver = "192.0.2.53";
+                    pid = "${T}/b.pid";
+                    metricsLog = "127.0.0.1:5531";
+                  }
+                  // tls
+                );
+                front-a = cf.front (
+                  {
+                    role = "a";
+                    backends = be;
+                    listen = [ "8444" ];
+                    cacheDir = "${T}/hot";
+                    resolver = "192.0.2.53";
+                    caBundle = "${T}/c.crt";
+                    pid = "${T}/fa.pid";
+                    metricsLog = "127.0.0.1:5531";
+                  }
+                  // tls
+                );
+                front-b = cf.front (
+                  {
+                    role = "b";
+                    backends = be;
+                    listen = [ "8444" ];
+                    cacheDir = "${T}/hot";
+                    resolver = "192.0.2.53";
+                    caBundle = "${T}/c.crt";
+                    pid = "${T}/fb.pid";
+                  }
+                  // tls
+                );
+                srv = cf.srv (
+                  {
+                    tree = "${T}/tree";
+                    cacheDir = "${T}/idx";
+                    listen = [ "8443" ];
+                    resolver = "192.0.2.53";
+                    pid = "${T}/s.pid";
+                    local = {
+                      nix = "http://127.0.0.1:8080";
+                    };
+                  }
+                  // tls
+                );
+                srv-fleet = cf.srv (
+                  {
+                    tree = "${T}/tree";
+                    cacheDir = "${T}/idx";
+                    listen = [ "8443" ];
+                    fleetListen = [ "192.0.2.10:8443" ];
+                    resolver = "192.0.2.53";
+                    pid = "${T}/sf.pid";
+                    local = {
+                      nix = "http://127.0.0.1:8080";
+                    };
+                  }
+                  // tls
+                );
+                min-backend = cfMin.backend (
+                  {
+                    tree = "${T}/tree";
+                    cacheDir = "${T}/idx";
+                    resolver = "192.0.2.53";
+                    pid = "${T}/mb.pid";
+                  }
+                  // tls
+                );
+                min-front-a = cfMin.front (
+                  {
+                    role = "a";
+                    backends = be;
+                    listen = [ "8444" ];
+                    cacheDir = "${T}/hot";
+                    resolver = "192.0.2.53";
+                    caBundle = "${T}/c.crt";
+                    pid = "${T}/mfa.pid";
+                  }
+                  // tls
+                );
+                min-srv-fleet = cfMin.srv (
+                  {
+                    tree = "${T}/tree";
+                    cacheDir = "${T}/idx";
+                    listen = [ "8443" ];
+                    fleetListen = [ "192.0.2.10:8443" ];
+                    resolver = "192.0.2.53";
+                    pid = "${T}/msf.pid";
+                  }
+                  // tls
+                );
+              };
+              exporter = cf.exporterConfig { listen = "127.0.0.1:9113"; };
+            in
+            assert cf.domain == "cache.example.test";
+            assert cf.host "crates" == "crates.cache.example.test";
+            assert cf.followGateway == "s3-gw.internal.example.test:5443";
+            assert cfMin.followGateway == null;
+            assert cfMin.followUpstream == "";
+            assert
+              !(builtins.tryEval (
+                cfBadFollow.front {
+                  role = "a";
+                  backends = { };
+                  resolver = "192.0.2.53";
+                }
+              )).success;
+            assert nixpkgs.lib.hasInfix "server_name crates.cache.example.test;" confs.front-a;
+            assert nixpkgs.lib.hasInfix "server_name edge.rollout.example.test;" confs.front-a;
+            assert nixpkgs.lib.hasInfix "upstream follow_gw" confs.front-a;
+            assert nixpkgs.lib.hasInfix "server s3-gw.internal.example.test:5443 resolve;" confs.front-a;
+            assert nixpkgs.lib.hasInfix "alias /channel/pin/channel-rust-stable.toml;" confs.front-a;
+            assert nixpkgs.lib.hasInfix "location @direct_crates" confs.front-a;
+            assert nixpkgs.lib.hasInfix "location @direct_crates" confs.front-b;
+            assert nixpkgs.lib.hasInfix "location @follow_nix" confs.front-a;
+            assert nixpkgs.lib.hasInfix "listen 192.0.2.10:8443 ssl;" confs.srv-fleet;
+            assert !(nixpkgs.lib.hasInfix "listen 192.0.2.10:8443 ssl;" confs.srv);
+            assert !(nixpkgs.lib.hasInfix "upstream follow_gw" confs.min-front-a);
+            assert !(nixpkgs.lib.hasInfix "channel-rust-stable.toml" confs.min-front-a);
+            assert !(nixpkgs.lib.hasInfix "listen 192.0.2.10:8443 ssl;" confs.min-srv-fleet);
+            assert nixpkgs.lib.hasInfix ''namespace "cachefront"'' exporter;
+            pkgs.runCommand "cache-front-eval"
+              {
+                nativeBuildInputs = with pkgs; [
+                  nginx
+                  openssl
+                  python3
+                ];
+              }
+              ''
+                set -euo pipefail
+                T=$PWD/t
+                mkdir -p "$T/idx" "$T/hot" ${
+                  nixpkgs.lib.concatMapStringsSep " " (k: ''"$T/tree/${k}"'') (nixpkgs.lib.attrNames cf.devKinds)
+                }
+                openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+                  -keyout "$T/c.key" -out "$T/c.crt" -subj "/CN=*.cache.example.test" 2>/dev/null
+
+                ${nixpkgs.lib.concatStringsSep "\n" (
+                  nixpkgs.lib.mapAttrsToList (n: c: ''
+                    cp ${pkgs.writeText "${n}.conf" c} "$T/${n}.conf"
+                    chmod u+w "$T/${n}.conf"
+                    sed -i "s|@T@|$T|g" "$T/${n}.conf"
+                    nginx -t -c "$T/${n}.conf" -e stderr -p "$T"
+                  '') confs
+                )}
+
+                cp ${pkgs.writeText "exporter.hcl" exporter} "$T/exporter.hcl"
+                python3 - "$T/exporter.hcl" <<'EOF'
+                import sys
+                text = open(sys.argv[1]).read()
+                depth = 0
+                for ch in text:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        assert depth >= 0, "unbalanced closing brace in exporter.hcl"
+                assert depth == 0, f"unclosed braces in exporter.hcl: {depth}"
+                assert 'namespace "cachefront"' in text
+                assert 'address = "127.0.0.1"' in text
+                assert "port = 9113" in text
+                EOF
+                touch $out
+              '';
         }
         // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           kache = self.packages.${pkgs.stdenv.hostPlatform.system}.kache;

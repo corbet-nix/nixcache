@@ -36,6 +36,7 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `lib.mkKachePolicy` | Shared kache policy table (`policy`), free-space floor rule (`recoveryFloor`), and host layer (`hostConfig`). |
 | `lib.mkCacheProfile` | Builtins-only view over a compile-cache profile (`p`, `toolchain`, `classNames`, `envFor`, `endpointFor`). |
 | `lib.mkKacheConfig` | Renders a class `kache-<class>.toml` file from a compile-cache profile, store volume size, and policy. |
+| `lib.mkCacheFront` | Parameterized nginx / Angie cache-front (`backend`, `front`, `srv`) and `prometheus-nginxlog-exporter` HCL generator. |
 | `checks.<system>.ccch` | The `ccch` package. |
 | `checks.x86_64-linux.kache` | The `kache` package. |
 | `checks.x86_64-linux.celler` | The `celler` package. |
@@ -45,6 +46,7 @@ builds an OCI image of the edge. It also provides kache, the compiler cache that
 | `checks.<system>.download-proxy-eval` | Offline check of `lib.mkDownloadProxy` (`fetchEnvSh` under `bash -e`, `cargoSource`, `cargoHomeConfig`). |
 | `checks.<system>.kache-lib-eval` | Offline check of `lib.{mkKachePolicy,mkCacheProfile,mkKacheConfig}` and (on `x86_64-linux`) `kache config list`. |
 | `checks.<system>.kache-host-policy-eval` | Offline evaluation of `systemManagerModules.kacheHostPolicy`. |
+| `checks.<system>.cache-front-eval` | Offline evaluation and `nginx -t` validation of `lib.mkCacheFront` (full and minimal variants plus exporter HCL). |
 | `formatter.<system>` | `nixfmt-rfc-style`. |
 
 The old paths `services.ccch.edges` and `services.ccch.sweep` still work and warn (renamed to `nixcache.edges` and `nixcache.sweep`).
@@ -203,6 +205,7 @@ Import `nixcache.systemManagerModules.kacheHostPolicy` (or `nixcache.systemManag
 - `lib.mkKachePolicy { lib, explainMiss ? false, extraPolicy ? { } }` — returns `{ policy, recoveryFloor, hostConfig }`. `recoveryFloor volumeBytes` returns `min (volumeBytes / 20) (100 GiB)`.
 - `lib.mkCacheProfile { profile }` — builtins-only view returning `{ p, toolchain, classNames, envFor, endpointFor }`.
 - `lib.mkKacheConfig { pkgs, profile, class, volumeBytes, policy ? null, runtimeDir ? null, fallback ? null }` — writes `kache-<class>.toml` for `KACHE_CONFIG`.
+- `lib.mkCacheFront { lib, cat, rust ? null, followGateway ? null, sysCa ? "/etc/ssl/certs/ca-certificates.crt" }` — returns `{ cat, domain, host, devKinds, exporterConfig, followGateway, followUpstream, backend, front, srv }` for reverse-proxy cache tiers and `prometheus-nginxlog-exporter`.
 
 ## Kubernetes
 
@@ -232,10 +235,10 @@ flake input.
   example configuration and a minimal tmpfs root, and writes the `ExecStart` of `ccch-site` and
   `ccch-sweep` plus the `ccch-sweep` timer's `OnCalendar` value to its output. It verifies that the
   example evaluates and that the units and timer render.
-- `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`, and
-  `checks.<system>.kache-host-policy-eval` verify the `lib.*` helpers and
-  `systemManagerModules.kacheHostPolicy` offline (including `kache config list` validation on
-  `x86_64-linux`).
+- `checks.<system>.download-proxy-eval`, `checks.<system>.kache-lib-eval`,
+  `checks.<system>.kache-host-policy-eval`, and `checks.<system>.cache-front-eval` verify the
+  `lib.*` helpers and `systemManagerModules.kacheHostPolicy` offline (including `kache config list`
+  validation on `x86_64-linux` and `nginx -t` validation of generated cache-front configs).
 
 Continuous integration selects checks in `.ci/ccid.toml` and runs them through `.ci/run-cached.sh`
 with a cached result store:
