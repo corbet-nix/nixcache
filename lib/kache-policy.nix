@@ -15,6 +15,9 @@ let
     auto_clean_orphaned_targets = "false";
     auto_clean_idle_targets_days = "0";
     auto_clean_unused_units_days = "0";
+    # A cache never deletes build work: every cleaner of the binary is named off (2.5.1 switches the outdated-unit one on by default).
+    auto_clean_outdated_units = "false";
+    auto_clean_superseded_executables = "0";
     clean_incremental = "false";
     auto_recover_targets = "false";
     local_max_size = ''"1536GiB"'';
