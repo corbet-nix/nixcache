@@ -21,7 +21,8 @@ let
     clean_incremental = "false";
     auto_recover_targets = "false";
     local_max_size = ''"1536GiB"'';
-    gc_max_age_hours = "1440";
+    # No age rule: a cache deletes only when too much is stored (below the floor), the least valuable first.
+    gc_max_age_hours = "0";
     demand_timeout_secs = "30";
     adaptive_incremental = "true";
     seed_incremental = "true";

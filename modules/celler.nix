@@ -31,6 +31,11 @@ let
       pkgs.gnused
     ];
     text = ''
+      free=$(df -B1 --output=avail ${lib.escapeShellArg cfg.storageDir} | tail -n 1 | tr -d ' ')
+      if [ "$free" -ge ${toString cfg.gc.minFreeBytes} ]; then
+        echo "celler-gc: $free bytes free, floor ${toString cfg.gc.minFreeBytes}: there is room, nothing is deleted"
+        exit 0
+      fi
       for pass in $(seq 1 ${toString cfg.gc.maxPasses}); do
         out=$(cellerd -f /etc/celler/server.toml --mode garbage-collector-once 2>&1) || {
           rc=$?
@@ -165,6 +170,13 @@ in
         type = types.str;
         default = "1m";
         description = "Randomized delay for celler-gc.timer.";
+      };
+
+      minFreeBytes = mkOption {
+        type = types.ints.unsigned;
+        default = 100 * 1024 * 1024 * 1024;
+        defaultText = lib.literalExpression "100 GiB";
+        description = "A cache deletes only when too much is stored: collection runs only while the storage volume has less free space than this. The caches' retention periods are then the ages under which nothing goes. For a small volume set the lower of 5 % of it and 100 GiB.";
       };
 
       maxPasses = mkOption {
