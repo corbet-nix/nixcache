@@ -8,10 +8,10 @@
   stdenvNoCC,
 }:
 let
-  version = "0.1.1";
+  version = "0.1.2";
   hashes = {
-    server = "sha256-tLbY732sUPRcCacXLwnh27bsm+vBkS5xKTfMitT898A=";
-    client = "sha256-WjUdzwNxUoaa+Jlg5n5SwjRG8sbBzoLHVPNqFskGaBo=";
+    server = "sha256-Cm42/LuTLIiaAisLDN/E96R27jIwqB7uWU9rQJXrkYc=";
+    client = "sha256-rum77kM/TKYlwe9rymaG9qaIqcmW4ylqti/Pmxw1Fb0=";
   };
   target = "x86_64-unknown-linux-musl";
   base = "https://git.corbet.ch/corbet-forge/cido/releases/download/celler-v${version}";
