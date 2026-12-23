@@ -8,8 +8,8 @@
   stdenvNoCC,
 }:
 let
-  version = "0.3.0";
-  hash = "sha256-OcI41e83q3liSvJHd/rGRQy8ILB4EgI4c3n5v+YbNWQ=";
+  version = "0.3.1";
+  hash = "sha256-gnsSnoZmuHb/O1uVoazXiybh5XocHbxCEvcbZQSJr1s=";
   target = "x86_64-unknown-linux-musl";
   name = "cellertools-v${version}-${target}";
   url = "https://git.corbet.ch/corbet-forge/cido/releases/download/cellertools-v${version}/${name}";
