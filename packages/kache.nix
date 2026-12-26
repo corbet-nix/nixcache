@@ -1,4 +1,4 @@
-# packages/kache.nix: kache, the third-party compiler cache with our patches, as released by corbet-infra/ccch
+# packages/kache.nix: kache, the third-party compiler cache with our patches, as released by corbet-forge/cido
 # (the product `kache`, tag `kache-v<version>`). The two released programs are fetched by version and checksum; nothing is
 # compiled here. The client finds the engine beside itself under the plain name `kache-engine`, so both go into `bin/`.
 # To move to a new release: set `version` and take both hashes from the release's SHA256SUMS (`nix hash convert --hash-algo
@@ -11,7 +11,7 @@
 let
   version = "2.5.3";
   target = "x86_64-unknown-linux-musl";
-  base = "https://git.corbet.ch/corbet-infra/ccch/releases/download/kache-v${version}";
+  base = "https://git.corbet.ch/corbet-forge/cido/releases/download/kache-v${version}";
   client = fetchurl {
     url = "${base}/kache-v${version}-${target}";
     hash = "sha256-asQr2X16494SuIvh08rDN2VxkT5cXQ2GIBEuDAQyHsE=";
@@ -39,7 +39,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "kache, the compiler cache for Rust and C, with the fleet's patches (released programs)";
-    homepage = "https://git.corbet.ch/corbet-infra/ccch";
+    homepage = "https://git.corbet.ch/corbet-forge/cido";
     mainProgram = "kache";
     platforms = [ "x86_64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

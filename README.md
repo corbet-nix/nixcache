@@ -1,6 +1,6 @@
 # nixcache — deploy ccch, the cache edge
 
-This repository packages and deploys [ccch](https://git.corbet.ch/corbet-infra/ccch), a cache edge
+This repository packages and deploys [ccch](https://git.corbet.ch/corbet-forge/cido), a cache edge
 that keeps hot objects on local disk in front of an S3 store. It fetches published static
 `x86_64-linux` binary releases for `ccch`, `kache`, `celler`, and `cellertools` by version and
 checksum (nothing is compiled in this repository), packages the uncompiled shell wrappers from
@@ -22,16 +22,16 @@ checksum (nothing is compiled in this repository), packages the uncompiled shell
 
 | Output | What |
 |---|---|
-| `packages.x86_64-linux.ccch` | The released static `ccch` binary of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
+| `packages.x86_64-linux.ccch` | The released static `ccch` binary of [ccch](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
 | `packages.x86_64-linux.ccch-image` | An OCI image of the edge (`x86_64-linux`): entrypoint `ccch`, command `serve --config /etc/ccch/edge.toml`, user `65534:65534`, tag `<version>`. `name` and `tag` can be overridden. |
-| `packages.<system>.sccache-corbet` | Shell wrapper `sccache-corbet` packaged from `ccch-src` (`contrib/sccache/sccache-corbet`). |
-| `packages.<system>.kache-toolchain-reset` | Shell wrapper `kache-toolchain-reset` packaged from `ccch-src` (`contrib/kache/kache-toolchain-reset`). |
-| `packages.x86_64-linux.kache` | [kache](https://github.com/kunobi-ninja/kache), the third-party compiler cache, with our patches: the released static programs `kache` and `kache-engine` of [ccch](https://git.corbet.ch/corbet-infra/ccch), fetched by version and checksum (nothing is compiled here). |
-| `packages.x86_64-linux.kache-corbet` | Shell wrapper `kache-corbet` packaged from `ccch-src` (`contrib/kache/kache-corbet`), wired to `packages.x86_64-linux.kache`. |
+| `packages.<system>.sccache-corbet` | Shell wrapper `sccache-corbet` packaged from `ccch-src` (`ccch/contrib/sccache/sccache-corbet`). |
+| `packages.<system>.kache-toolchain-reset` | Shell wrapper `kache-toolchain-reset` packaged from `ccch-src` (`ccch/contrib/kache/kache-toolchain-reset`). |
+| `packages.x86_64-linux.kache` | [kache](https://github.com/kunobi-ninja/kache), the third-party compiler cache, with our patches: the released static programs `kache` and `kache-engine` of [ccch](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
+| `packages.x86_64-linux.kache-corbet` | Shell wrapper `kache-corbet` packaged from `ccch-src` (`ccch/contrib/kache/kache-corbet`), wired to `packages.x86_64-linux.kache`. |
 | `packages.x86_64-linux.celler` | [celler](https://github.com/celler-cache/celler), the Nix binary cache server, unpatched: the released static programs `cellerd` and `celler` of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
 | `packages.x86_64-linux.celler-image` | An OCI image of the Celler server: entrypoint `cellerd`, user `65534:65534`, tag `<version>`. `name`, `tag` and `extraContents` can be overridden. |
 | `packages.x86_64-linux.cellertools` | `cellertools`, the tools that bootstrap, fill and mirror a Celler cache (`bootstrap`, `push`, `mirrorpush`, `fleetsync`, `fleetmirror`): the released static program of [cido](https://git.corbet.ch/corbet-forge/cido), fetched by version and checksum (nothing is compiled here). |
-| `packages.x86_64-linux.wasm-pack-seed` | Shell wrapper `wasm-pack-seed` packaged from `ccch-src` (`contrib/wasm-pack-seed`). |
+| `packages.x86_64-linux.wasm-pack-seed` | Shell wrapper `wasm-pack-seed` packaged from `ccch-src` (`ccch/contrib/wasm-pack-seed`). |
 | `packages.x86_64-linux.default` | `ccch`. |
 | `overlays.default` | Exposes `sccache-corbet` and `kache-toolchain-reset` on all supported systems, plus `ccch`, `kache`, `celler`, `cellertools`, `kache-corbet`, and `wasm-pack-seed` on `x86_64-linux`. |
 | `nixosModules.edge` | `nixcache.edges.<name>`: one edge per attribute, as the systemd service `ccch-<name>`. |
@@ -322,7 +322,7 @@ subcommand overrides the command at run time, for example
 | Input | Source | Role |
 |---|---|---|
 | `nixpkgs` | `github:NixOS/nixpkgs/nixos-unstable` | Package set used for the build and the modules. |
-| `ccch-src` | `git+https://git.corbet.ch/corbet-infra/ccch.git`, `flake = false` | Supplies only the uncompiled `contrib/` wrapper scripts (`sccache-corbet`, `kache-corbet`, `kache-toolchain-reset`, `wasm-pack-seed`) and their test suites. `ccch` itself is fetched as a published binary release. |
+| `ccch-src` | `git+https://git.corbet.ch/corbet-forge/cido.git`, `flake = false` | Supplies only the uncompiled `ccch/contrib/` wrapper scripts (`sccache-corbet`, `kache-corbet`, `kache-toolchain-reset`, `wasm-pack-seed`) and their test suites. `ccch` itself is fetched as a published binary release. |
 
 The ccch source is the only non-nixpkgs input; no other `nix*` repository lists `nixcache` as a
 flake input.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# packages/sccache-corbet.nix — the compile-cache wrapper (`contrib/sccache/sccache-corbet` of ccch).
+# packages/sccache-corbet.nix — the compile-cache wrapper (`ccch/contrib/sccache/sccache-corbet` of ccch).
 # Tools are appended to PATH so any toolchain the caller already has on PATH wins.
 {
   lib,
@@ -29,7 +29,7 @@ pkg
 // {
   meta = (pkg.meta or { }) // {
     description = "Fail-open compile-cache wrapper around sccache";
-    homepage = "https://git.corbet.ch/corbet-infra/ccch";
+    homepage = "https://git.corbet.ch/corbet-forge/cido";
     license = lib.licenses.lgpl3Only;
     mainProgram = "sccache-corbet";
     platforms = lib.platforms.linux;

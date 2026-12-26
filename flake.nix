@@ -5,11 +5,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    # Supplies only the uncompiled contrib/ shell wrappers (`sccache-corbet`, `kache-corbet`,
+    # Supplies only the uncompiled ccch/contrib/ shell wrappers (`sccache-corbet`, `kache-corbet`,
     # `kache-toolchain-reset`, `wasm-pack-seed`) and their test scripts. `ccch` itself is fetched
     # as a published binary release. Not a flake; it moves with `nix flake update ccch-src`.
     ccch-src = {
-      url = "git+https://git.corbet.ch/corbet-infra/ccch.git";
+      url = "git+https://git.corbet.ch/corbet-forge/cido.git";
       flake = false;
     };
   };
@@ -32,14 +32,14 @@
         pkgs:
         {
           sccache-corbet = pkgs.callPackage ./packages/sccache-corbet.nix {
-            src = "${ccch-src}/contrib/sccache/sccache-corbet";
+            src = "${ccch-src}/ccch/contrib/sccache/sccache-corbet";
           };
           kache-toolchain-reset = pkgs.callPackage ./packages/kache-toolchain-reset.nix {
-            src = "${ccch-src}/contrib/kache/kache-toolchain-reset";
+            src = "${ccch-src}/ccch/contrib/kache/kache-toolchain-reset";
           };
         }
-        # `ccch`, `kache` (the third-party compiler cache, with our patches) are released by corbet-infra/ccch; `celler` (the Nix cache server, unpatched) and
-        # `cellertools` (our cache tools) by corbet-forge/cido. All four are released for x86_64-linux only and fetched by version and checksum (nothing is compiled here).
+        # `ccch`, `kache` (the third-party compiler cache, with our patches), `celler` (the Nix cache server, unpatched) and `cellertools` (our cache
+        # tools) are released by corbet-forge/cido. All four are released for x86_64-linux only and fetched by version and checksum (nothing is compiled here).
         // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
           let
             ccch = pkgs.callPackage ./packages/ccch.nix { };
@@ -60,7 +60,7 @@
             default = ccch;
             kache-corbet = pkgs.callPackage ./packages/kache-corbet.nix {
               inherit kache;
-              src = "${ccch-src}/contrib/kache/kache-corbet";
+              src = "${ccch-src}/ccch/contrib/kache/kache-corbet";
             };
             # An OCI image of the Celler server; `name`, `tag`, and `extraContents` can be overridden
             # with `.override { name = "registry.example/celler"; tag = "custom"; }`.
@@ -69,7 +69,7 @@
             # `.override { name = "registry.example/cellertools"; tag = "custom"; }`.
             cellertools-image = pkgs.callPackage ./packages/cellertools-image.nix { inherit cellertools; };
             wasm-pack-seed = pkgs.callPackage ./packages/wasm-pack-seed.nix {
-              src = "${ccch-src}/contrib/wasm-pack-seed";
+              src = "${ccch-src}/ccch/contrib/wasm-pack-seed";
             };
           }
         )
@@ -182,7 +182,7 @@
                 cp ${
                   self.packages.${pkgs.stdenv.hostPlatform.system}.sccache-corbet
                 }/bin/sccache-corbet work/sccache-corbet
-                cp ${ccch-src}/contrib/sccache/sccache-corbet.test.sh work/sccache-corbet.test.sh
+                cp ${ccch-src}/ccch/contrib/sccache/sccache-corbet.test.sh work/sccache-corbet.test.sh
                 chmod -R u+w work
                 sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|" work/sccache-corbet.test.sh
                 bash work/sccache-corbet.test.sh
@@ -1543,7 +1543,7 @@
                   mkdir work
                   cp ${self.packages.x86_64-linux.wasm-pack-seed}/bin/wasm-pack work/wasm-pack-seed
                   cp ${self.packages.x86_64-linux.wasm-pack-seed.siphash} work/siphash13.py
-                  cp ${ccch-src}/contrib/wasm-pack-seed/wasm-pack-seed.test.sh work/wasm-pack-seed.test.sh
+                  cp ${ccch-src}/ccch/contrib/wasm-pack-seed/wasm-pack-seed.test.sh work/wasm-pack-seed.test.sh
                   chmod -R u+w work
                   sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|g" work/wasm-pack-seed.test.sh
                   bash work/wasm-pack-seed.test.sh
@@ -1575,7 +1575,7 @@
                   mkdir work
                   cp ${self.packages.x86_64-linux.kache-corbet}/bin/kache-corbet work/kache-corbet
                   cp ${self.packages.x86_64-linux.kache-toolchain-reset}/bin/kache-toolchain-reset work/kache-toolchain-reset
-                  cp ${ccch-src}/contrib/kache/kache-wrappers.test.sh work/kache-wrappers.test.sh
+                  cp ${ccch-src}/ccch/contrib/kache/kache-wrappers.test.sh work/kache-wrappers.test.sh
                   chmod -R u+w work
                   sed -i "s|/usr/bin/env bash|${pkgs.bash}/bin/bash|g" work/kache-wrappers.test.sh
                   grep -Fq "${self.packages.x86_64-linux.kache}/bin/kache" work/kache-corbet

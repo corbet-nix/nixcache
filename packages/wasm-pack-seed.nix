@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# packages/wasm-pack-seed.nix — wasm-pack wrapper (`contrib/wasm-pack-seed` of ccch) that
+# packages/wasm-pack-seed.nix — wasm-pack wrapper (`ccch/contrib/wasm-pack-seed` of ccch) that
 # best-effort pre-seeds wasm-bindgen and wasm-opt into wasm-pack's tool cache from a mirror.
 {
   lib,
@@ -58,7 +58,7 @@ pkg.overrideAttrs (old: {
   };
   meta = (old.meta or { }) // {
     description = "wasm-pack wrapper with best-effort tool-cache pre-seeding";
-    homepage = "https://git.corbet.ch/corbet-infra/ccch";
+    homepage = "https://git.corbet.ch/corbet-forge/cido";
     license = lib.licenses.lgpl3Only;
     mainProgram = "wasm-pack";
     platforms = [ "x86_64-linux" ];
