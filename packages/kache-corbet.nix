@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# packages/kache-corbet.nix — compiler-cache wrapper (`contrib/kache/kache-corbet` of ccch).
+# packages/kache-corbet.nix — compiler-cache wrapper (`ccch/contrib/kache/kache-corbet` of ccch).
 # Intentionally preserves the caller's PATH so builds that link system libraries keep their own toolchain.
 {
   lib,
@@ -19,7 +19,7 @@ pkg
 // {
   meta = (pkg.meta or { }) // {
     description = "Compiler-cache wrapper around kache with per-job runtime isolation";
-    homepage = "https://git.corbet.ch/corbet-infra/ccch";
+    homepage = "https://git.corbet.ch/corbet-forge/cido";
     license = lib.licenses.lgpl3Only;
     mainProgram = "kache-corbet";
     platforms = [ "x86_64-linux" ];

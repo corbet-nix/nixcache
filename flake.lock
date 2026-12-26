@@ -3,17 +3,17 @@
     "ccch-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1797984735,
-        "narHash": "sha256-JR7Ej6+iUtZF6SW1U3s3I/eObkqm4swgEtggLdecIrE=",
+        "lastModified": 1798283730,
+        "narHash": "sha256-sx4UEB9nbs4MpZadxfYSAe2Gqf0Ue0h8Ua0EqFZEEQo=",
         "ref": "refs/heads/main",
-        "rev": "9869842b75825cd8f11f07bdc11a4f7ec588cc6d",
-        "revCount": 47,
+        "rev": "58bdc70bb8e4423b7504c05707f7d35a3283b5d2",
+        "revCount": 48,
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-infra/ccch.git"
+        "url": "https://git.corbet.ch/corbet-forge/cido.git"
       },
       "original": {
         "type": "git",
-        "url": "https://git.corbet.ch/corbet-infra/ccch.git"
+        "url": "https://git.corbet.ch/corbet-forge/cido.git"
       }
     },
     "nixpkgs": {
