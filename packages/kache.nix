@@ -9,16 +9,16 @@
   fetchurl,
 }:
 let
-  version = "2.5.6";
+  version = "2.5.7";
   target = "x86_64-unknown-linux-musl";
   base = "https://git.corbet.ch/corbet-forge/cido/releases/download/kache-v${version}";
   client = fetchurl {
     url = "${base}/kache-v${version}-${target}";
-    hash = "sha256-nKYlFIA1giLlI0jfT+KyKK78lRwA84y3fRXeDvAElH0=";
+    hash = "sha256-jdT5mKewcQapFgkftFIDijnveH5rlF4WYdDak0mvaA8=";
   };
   engine = fetchurl {
     url = "${base}/kache-engine-v${version}-${target}";
-    hash = "sha256-ycqjMuRTgvrt5/iVnoOQoNNBIesMrVXtU0pL3yzMHK8=";
+    hash = "sha256-vnw1eyX9EgNMknoQ1wj6EgSe5u0LOLmDa6B2//nUKdk=";
   };
 in
 stdenvNoCC.mkDerivation {
