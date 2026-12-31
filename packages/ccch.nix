@@ -9,11 +9,11 @@
   fetchurl,
 }:
 let
-  version = "0.1.3";
+  version = "0.1.4";
   target = "x86_64-unknown-linux-musl";
   program = fetchurl {
     url = "https://git.corbet.ch/corbet-forge/cido/releases/download/ccch-v${version}/ccch-v${version}-${target}";
-    hash = "sha256-T1+5aOwZcx8yIvCt1a1IFx6nVcq4eWKy5vsruRGDzVE=";
+    hash = "sha256-QHSBHwy/mbSYYc57APhuUFHGYs+7bK8Z4Yo5QAeHqP8=";
   };
 in
 stdenvNoCC.mkDerivation {
